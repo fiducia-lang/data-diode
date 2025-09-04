@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<system>
+    <memory_region name="buffer" size="0x1000" />
+
+    <protection_domain name="sender" priority="100">
+        <program_image path="sender.elf" />
+
+        <map mr="buffer" vaddr="0x4000000" perms="rw" setvar_vaddr="buf_vaddr" />
+    </protection_domain>
+
+    <protection_domain name="receiver" priority="250">
+        <program_image path="receiver.elf" />
+
+        <map mr="buffer" vaddr="0x4000000" perms="r" setvar_vaddr="buf_vaddr" />
+    </protection_domain>
+
+    <channel>
+        <end pd="sender" id="1" />
+        <end pd="receiver" id="1" />
+    </channel>
+</system>

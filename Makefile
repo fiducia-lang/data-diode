@@ -34,12 +34,26 @@ LD := $(TOOLCHAIN)-ld
 AS := $(TOOLCHAIN)-as
 MICROKIT_TOOL ?= $(MICROKIT_SDK)/bin/microkit
 
+SENDER_OBJS := sender.o
+RECEIVER_OBJS := receiver.o
+
 BOARD_DIR := $(MICROKIT_SDK)/board/$(BOARD)/$(MICROKIT_CONFIG)
+
+IMAGES_DATADIODE := sender.elf receiver.elf
 
 # Note that these warnings being disabled is to avoid compilation errors while in the middle of completing each exercise part
 CFLAGS := -mcpu=$(CPU) -mstrict-align -nostdlib -ffreestanding -g -Wall -Wno-array-bounds -Wno-unused-variable -Wno-unused-function -Werror -I$(BOARD_DIR)/include -Ivmm/src/util -Iinclude -DBOARD_$(BOARD)
 LDFLAGS := -L$(BOARD_DIR)/lib
 LIBS := -lmicrokit -Tmicrokit.ld
+
+IMAGE_FILE_DATADIODE := $(BUILD_DIR)/datadiode.img
+IMAGE_FILE := $(BUILD_DIR)/loader.img
+REPORT_FILE := $(BUILD_DIR)/report.txt
+
+all: directories $(IMAGE_FILE)
+
+directories:
+	$(info $(shell mkdir -p $(BUILD_DIR)))
 
 run: $(IMAGE_FILE)
 	qemu-system-aarch64 -machine virt,virtualization=on \
@@ -51,7 +65,19 @@ run: $(IMAGE_FILE)
 		-netdev user,id=mynet0 \
 		-device virtio-net-device,netdev=mynet0,mac=52:55:00:d1:55:01
 
-build: 
+build: $(IMAGE_FILE_DATADIODE)
 
 clean:
 	rm -rf $(BUILD_DIR)/*
+
+$(BUILD_DIR)/%.o: %.c Makefile
+	$(CC) -c $(CFLAGS) $< -o $@
+
+$(BUILD_DIR)/sender.elf: $(addprefix $(BUILD_DIR)/, $(SENDER_OBJS))
+	$(LD) $(LDFLAGS) $^ $(LIBS) -o $@
+
+$(BUILD_DIR)/receiver.elf: $(addprefix $(BUILD_DIR)/, $(RECEIVER_OBJS))
+	$(LD) $(LDFLAGS) $^ $(LIBS) -o $@
+
+$(IMAGE_FILE_DATADIODE): $(addprefix $(BUILD_DIR)/, $(IMAGES_DATADIODE)) datadiode.system
+	$(MICROKIT_TOOL) datadiode.system --search-path $(BUILD_DIR) --board $(BOARD) --config $(MICROKIT_CONFIG) -o $(IMAGE_FILE) -r $(REPORT_FILE)
