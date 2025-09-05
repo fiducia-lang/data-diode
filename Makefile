@@ -1,9 +1,3 @@
-# If you would like to choose a different path to the SDK, you can pass it as an
-# argument.
-ifndef MICROKIT_SDK
-	MICROKIT_SDK := ../microkit-sdk-2.0.1
-endif
-
 # In case the default compiler triple doesn't work for you or your package manager
 # only has aarch64-none-elf or something, you can specifiy the toolchain.
 ifndef TOOLCHAIN
@@ -34,12 +28,12 @@ LD := $(TOOLCHAIN)-ld
 AS := $(TOOLCHAIN)-as
 MICROKIT_TOOL ?= $(MICROKIT_SDK)/bin/microkit
 
-SENDER_OBJS := sender.o
-RECEIVER_OBJS := receiver.o
+ETH_OBJS := eth.o
+DataDIODE_OBJS := ddiode.o
 
 BOARD_DIR := $(MICROKIT_SDK)/board/$(BOARD)/$(MICROKIT_CONFIG)
 
-IMAGES_DATADIODE := sender.elf receiver.elf
+IMAGES_DATADIODE := eth.elf ddiode.elf
 
 # Note that these warnings being disabled is to avoid compilation errors while in the middle of completing each exercise part
 CFLAGS := -mcpu=$(CPU) -mstrict-align -nostdlib -ffreestanding -g -Wall -Wno-array-bounds -Wno-unused-variable -Wno-unused-function -Werror -I$(BOARD_DIR)/include -Ivmm/src/util -Iinclude -DBOARD_$(BOARD)
@@ -73,10 +67,10 @@ clean:
 $(BUILD_DIR)/%.o: %.c Makefile
 	$(CC) -c $(CFLAGS) $< -o $@
 
-$(BUILD_DIR)/sender.elf: $(addprefix $(BUILD_DIR)/, $(SENDER_OBJS))
+$(BUILD_DIR)/eth.elf: $(addprefix $(BUILD_DIR)/, $(ETH_OBJS))
 	$(LD) $(LDFLAGS) $^ $(LIBS) -o $@
 
-$(BUILD_DIR)/receiver.elf: $(addprefix $(BUILD_DIR)/, $(RECEIVER_OBJS))
+$(BUILD_DIR)/ddiode.elf: $(addprefix $(BUILD_DIR)/, $(DataDIODE_OBJS))
 	$(LD) $(LDFLAGS) $^ $(LIBS) -o $@
 
 $(IMAGE_FILE_DATADIODE): $(addprefix $(BUILD_DIR)/, $(IMAGES_DATADIODE)) datadiode.system
