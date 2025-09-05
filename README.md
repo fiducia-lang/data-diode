@@ -87,7 +87,7 @@ Where `path to toolchain` points to a directory such as `~/arm-gnu-toolchain-12.
 
 # Build
 ```
-cd central-proxy
+cd data-diode
 mkdir build
 make build
 ```

@@ -1018,7 +1018,7 @@ void
 init(void)
 {
     microkit_dbg_puts(microkit_name);
-    microkit_dbg_puts(": elf PD init function running\n");
+    microkit_dbg_puts(": init function running\n");
 
     eth_setup();
 }

@@ -31,7 +31,7 @@
         <map mr="eth_outer_output" vaddr="0x3_600_000" perms="rw" setvar_vaddr="output_buffer_vaddr" />
         <map mr="eth_outer_input" vaddr="0x3_a00_000" perms="rw" setvar_vaddr="input_buffer_vaddr" />
 
-        <irq irq="155" id="3" /> <!-- ethernet interrupt -->
+        <irq irq="159" id="3" /> <!-- ethernet interrupt -->
 
         <setvar symbol="ring_buffer_paddr" region_paddr="ring_buffer_outer" />
         <setvar symbol="packet_buffer_paddr" region_paddr="packet_buffer_outer" />
@@ -55,7 +55,7 @@
         <map mr="eth_inner_output" vaddr="0x3600000" perms="rw" setvar_vaddr="output_buffer_vaddr" />
         <map mr="eth_inner_input" vaddr="0x3a00000" perms="rw" setvar_vaddr="input_buffer_vaddr" />
 
-        <irq irq="159" id="3" />
+        <irq irq="155" id="3" />
 
         <setvar symbol="ring_buffer_paddr" region_paddr="ring_buffer_inner" />
         <setvar symbol="packet_buffer_paddr" region_paddr="packet_buffer_inner" />
@@ -68,7 +68,7 @@
 
     <channel>
         <end pd="eth_inner" id="2" />
-        <end pd="ddiode" id="4" />
+        <end pd="ddiode" id="2" />
     </channel>
 
 </system>

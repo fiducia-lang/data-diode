@@ -7,31 +7,21 @@
 #include <microkit.h>
 
 #define OUTER_OUTPUT_CH 1
-//#define OUTER_INPUT_CH 2
-//#define INNER_OUTPUT_CH 3
-#define INNER_INPUT_CH 4
+#define INNER_INPUT_CH 2
 
 #define BUFFER_SIZE (2 * 1024)
 #define DATA_OFFSET 64
 
-//#define OUTER_INPUT outer_input_vaddr
 #define OUTER_OUTPUT outer_output_vaddr
 #define INNER_INPUT inner_input_vaddr
-//#define INNER_OUTPUT inner_output_vaddr
-
 
 #define BUFFER_MAX 1024
 
-//unsigned outer_input_index = 0;
 unsigned inner_input_index = 0;
-
 unsigned outer_output_index = 0;
-//unsigned inner_output_index = 0;
 
-//uintptr_t outer_input_vaddr;
 uintptr_t outer_output_vaddr;
 uintptr_t inner_input_vaddr;
-//uintptr_t inner_output_vaddr;
 
 struct buffer_descriptor {
     uint16_t data_length;
