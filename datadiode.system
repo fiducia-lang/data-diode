@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<system>
+    <!-- Modify the IO buffer to satisfy data diode requirements as -->
+    <memory_region name="eth_outer_output" size="0x200_000" page_size="0x200_000" />
+    <memory_region name="eth_outer_input" size="0x200_000" page_size="0x200_000" />
+
+    <memory_region name="eth_inner_output" size="0x200_000" page_size="0x200_000" />
+    <memory_region name="eth_inner_input" size="0x200_000" page_size="0x200_000" />
+
+    <memory_region name="paddinga" size="0x2_000"/>
+    <memory_region name="ring_buffer_inner" size="0x1_000" />
+    <memory_region name="paddingb" size="0x2_000"/>
+    <memory_region name="ring_buffer_outer" size="0x1000" />
+
+    <memory_region name="packet_buffer_inner" size="0x200_000" page_size="0x200_000" />
+    <memory_region name="packet_buffer_outer" size="0x200_000" page_size="0x200_000" />
+
+    <memory_region name="eth0" size="0x10_000" phys_addr="0x5b040000" />
+    <memory_region name="eth1" size="0x10_000" phys_addr="0x5b050000" />
+
+    <memory_region name="eth_clk" size="0x1_000" phys_addr="0x5b200000" />
+
+    <!-- The ourter ethernet received data from public (untrusted) resources   -->
+    <protection_domain name="eth_outer" priority="99" budget="1_000" period="100_000">
+        <program_image path="eth.elf" />
+        <map mr="ring_buffer_outer" vaddr="0x3_000_000" perms="rw" cached="false" setvar_vaddr="ring_buffer_vaddr" />
+        <map mr="packet_buffer_outer" vaddr="0x2_400_000" perms="rw" cached="true" setvar_vaddr="packet_buffer_vaddr" />
+        <map mr="eth0" vaddr="0x2_000_000" perms="rw" cached="false"/>
+        <map mr="eth_clk" vaddr="0x2_200_000" perms="rw" cached="false"/>
+
+        <map mr="eth_outer_output" vaddr="0x3_600_000" perms="rw" setvar_vaddr="output_buffer_vaddr" />
+        <map mr="eth_outer_input" vaddr="0x3_a00_000" perms="rw" setvar_vaddr="input_buffer_vaddr" />
+
+        <irq irq="159" id="3" /> <!-- ethernet interrupt -->
+
+        <setvar symbol="ring_buffer_paddr" region_paddr="ring_buffer_outer" />
+        <setvar symbol="packet_buffer_paddr" region_paddr="packet_buffer_outer" />
+    </protection_domain>
+
+    <protection_domain name="ddiode" priority="100">
+        <program_image path="ddiode.elf" />
+
+        <map mr="eth_outer_output" vaddr="0x3600000" perms="r" setvar_vaddr="outer_output_vaddr" />
+        <map mr="eth_inner_input" vaddr="0x3a00000" perms="rw" setvar_vaddr="inner_input_vaddr" />
+    </protection_domain>
+
+    <!-- The inner ethernet sends data to internal devives but no data path should be allowed outwords only -->
+    <protection_domain name="eth_inner" priority="199">
+        <program_image path="eth.elf" />
+        <map mr="ring_buffer_inner" vaddr="0x3000000" perms="rw" cached="false" setvar_vaddr="ring_buffer_vaddr" />
+        <map mr="packet_buffer_inner" vaddr="0x2400000" perms="rw" cached="true" setvar_vaddr="packet_buffer_vaddr" />
+        <map mr="eth1" vaddr="0x2000000" perms="rw" cached="false" />
+        <map mr="eth_clk" vaddr="0x2200000" perms="rw" cached="false" />
+
+        <map mr="eth_inner_output" vaddr="0x3600000" perms="rw" setvar_vaddr="output_buffer_vaddr" />
+        <map mr="eth_inner_input" vaddr="0x3a00000" perms="rw" setvar_vaddr="input_buffer_vaddr" />
+
+        <irq irq="155" id="3" />
+
+        <setvar symbol="ring_buffer_paddr" region_paddr="ring_buffer_inner" />
+        <setvar symbol="packet_buffer_paddr" region_paddr="packet_buffer_inner" />
+    </protection_domain>
+
+    <channel>
+        <end pd="eth_outer" id="1" />
+        <end pd="ddiode" id="1" />
+    </channel>
+
+    <channel>
+        <end pd="eth_inner" id="2" />
+        <end pd="ddiode" id="2" />
+    </channel>
+
+</system>
