@@ -28,12 +28,14 @@ LD := $(TOOLCHAIN)-ld
 AS := $(TOOLCHAIN)-as
 MICROKIT_TOOL ?= $(MICROKIT_SDK)/bin/microkit
 
-ETH_OBJS := eth.o
-DataDIODE_OBJS := ddiode.o
+UTIL_OBJS := util.o
+ETH_OBJS := $(UTIL_OBJS) eth.o
+DataDIODE_OBJS := $(UTIL_OBJS) ddiode.o
+GPT_OBJS := $(UTIL_OBJS) gpt.o
 
 BOARD_DIR := $(MICROKIT_SDK)/board/$(BOARD)/$(MICROKIT_CONFIG)
 
-IMAGES_DATADIODE := eth.elf ddiode.elf
+IMAGES_DATADIODE := eth.elf ddiode.elf gpt.elf 
 
 # Note that these warnings being disabled is to avoid compilation errors while in the middle of completing each exercise part
 CFLAGS := -mcpu=$(CPU) -mstrict-align -nostdlib -ffreestanding -g -Wall -Wno-array-bounds -Wno-unused-variable -Wno-unused-function -Werror -I$(BOARD_DIR)/include -Ivmm/src/util -Iinclude -DBOARD_$(BOARD)
@@ -67,7 +69,13 @@ clean:
 $(BUILD_DIR)/%.o: %.c Makefile
 	$(CC) -c $(CFLAGS) $< -o $@
 
+$(BUILD_DIR)/%.o: include/%.c Makefile
+	$(CC) -c $(CFLAGS) $< -o $@
+
 $(BUILD_DIR)/eth.elf: $(addprefix $(BUILD_DIR)/, $(ETH_OBJS))
+	$(LD) $(LDFLAGS) $^ $(LIBS) -o $@
+
+$(BUILD_DIR)/gpt.elf: $(addprefix $(BUILD_DIR)/, $(GPT_OBJS))
 	$(LD) $(LDFLAGS) $^ $(LIBS) -o $@
 
 $(BUILD_DIR)/ddiode.elf: $(addprefix $(BUILD_DIR)/, $(DataDIODE_OBJS))
