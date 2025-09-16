@@ -17,10 +17,16 @@
 #define SIM_IRQ_CH 2       /* Channel to simulate hardware IRQ to outer ethernet */
 
 /* Configuration */
-static uint8_t target_mac[6] = {0x00, 0x16, 0x3e, 0x12, 0x34, 0x56}; /* Target MAC address */
+static const uint8_t *target_mac = outer_mac; /* Target MAC address */
 static uint8_t our_mac[6] = {0x00, 0x16, 0x3e, 0xab, 0xcd, 0xef};    /* Our MAC address */
-static uint8_t target_ip[4] = {10, 141, 2, 80};                      /* Target IP (outer eth) */
+static const uint8_t *target_ip = outer_ip;                      /* Target IP (outer eth) */
 static uint8_t our_ip[4] = {10, 141, 2, 100};                        /* Our IP address */
+
+/* MAC and IP address constants */
+static const uint8_t external_mac[6] = {0x02, 0x42, 0xac, 0x11, 0x00, 0x02}; /* External source MAC */
+static const uint8_t internal_mac[6] = {0x02, 0x42, 0xac, 0x11, 0x00, 0x03}; /* Internal destination MAC */
+static const uint8_t internal_ip[4] = {10, 141, 2, 200};  /* Internal destination IP */
+static const uint8_t external_ip[4] = {192, 168, 1, 50}; /* External source IP */
 
 /* Shared buffers */
 uint64_t output_buffer_vaddr;     /* For shared memory transmission (INPUT_CH) */
@@ -51,66 +57,22 @@ static uint32_t simple_rand(void) {
     return random_seed;
 }
 
-/* Helper function to setup Ethernet header */
-static void setup_eth_header(struct eth_header *eth, uint8_t *dest_mac, uint8_t *src_mac) {
-    set_mac(eth->dest_mac, dest_mac);
-    set_mac(eth->src_mac, src_mac);
-    eth->ethertype = swap16(ETHERTYPE_IPV4);
-}
-
-/* Helper function to setup IP header */
-static void setup_ip_header(struct ip *ip_hdr, uint8_t protocol, uint16_t total_len, uint8_t *src_ip, uint8_t *dest_ip) {
-    ip_hdr->ver_ihl = 0x45;  /* Version 4, header length 20 bytes */
-    ip_hdr->tos = 0;
-    ip_hdr->len = swap16(total_len);
-    ip_hdr->ident = swap16(packet_counter);
-    ip_hdr->flags_frag = 0;
-    ip_hdr->ttl = 64;
-    ip_hdr->protocol = protocol;
-    set_ip(ip_hdr->source_address, src_ip);
-    set_ip(ip_hdr->dest_address, dest_ip);
-    ip_hdr->checksum = cksum((uint8_t *)ip_hdr, 20);
-}
-
-/* Helper function to setup UDP header */
-static void setup_udp_header(uint8_t *udp_start, uint16_t src_port, uint16_t dst_port, uint16_t length) {
-    uint16_t *udp_src_port = (uint16_t *)udp_start;
-    uint16_t *udp_dst_port = (uint16_t *)(udp_start + 2);
-    uint16_t *udp_length = (uint16_t *)(udp_start + 4);
-    uint16_t *udp_checksum = (uint16_t *)(udp_start + 6);
-
-    *udp_src_port = swap16(src_port);
-    *udp_dst_port = swap16(dst_port);
-    *udp_length = swap16(length);
-    *udp_checksum = 0; /* Skip UDP checksum for simplicity */
-}
-
-/* Helper function to finalize RX packet (cache flush and RBD setup) */
-static void finalize_rx_packet(volatile uint8_t *packet_data, uint16_t packet_length) {
-    /* Flush cache to ensure data is written to memory */
-    seL4_ARM_VSpace_CleanInvalidate_Data(3, (uintptr_t)packet_data, ((uintptr_t)packet_data) + packet_length);
-
-    /* Update receive buffer descriptor - simulate hardware reception */
-    rbd[rx_sim_index].data_length = packet_length;
-    rbd[rx_sim_index].flags = 0; /* Clear empty bit - packet ready for processing */
-    if (rx_sim_index == RBD_COUNT - 1) {
-        rbd[rx_sim_index].flags |= (1 << 13); /* Set wrap bit for last buffer */
-    }
-}
-
-/* Helper function to advance RX simulation index */
-static void advance_rx_index(void) {
-    rx_sim_index++;
-    if (rx_sim_index == RBD_COUNT) {
-        rx_sim_index = 0;
-    }
+/* Get a better distributed random number in range 0-99 */
+static uint32_t get_packet_type(void) {
+    /* Use upper bits for better distribution */
+    uint32_t rand_val = simple_rand();
+    return (rand_val >> 16) % 100;  /* Use upper 16 bits for better distribution */
 }
 
 /* Generate packet destined for inner network (will pass through data diode) */
 static void gen_forward(void) {
     /* Check if receive buffer descriptor is available */
     if (!(rbd[rx_sim_index].flags & (1 << 15))) {
-        microkit_dbg_puts("SIMULATE: RX descriptor not empty, dropping passthrough packet\n");
+        microkit_dbg_puts("SIMULATE: RX descriptor ");
+        put8(rx_sim_index);
+        microkit_dbg_puts(" not empty (flags=");
+        puthex16(rbd[rx_sim_index].flags);
+        microkit_dbg_puts("), dropping FORWARD packet\n");
         return;
     }
 
@@ -118,30 +80,30 @@ static void gen_forward(void) {
     volatile uint8_t *packet_data = (volatile uint8_t *)(packet_buffer_vaddr + (rx_sim_index * PACKET_BUFFER_SIZE));
     struct eth_header *eth = (struct eth_header *)packet_data;
 
-    /* Setup packet headers */
-    uint8_t external_mac[6] = {0x02, 0x42, 0xac, 0x11, 0x00, 0x02}; /* External source MAC */
-    uint8_t inner_mac[6] = {0x00, 0x16, 0x3e, 0xab, 0xcd, 0xef};     /* Inner ethernet MAC (target) */
-    uint8_t external_ip[4] = {192, 168, 1, 50}; /* External source IP */
-    uint8_t inner_ip[4] = {10, 141, 2, 81};     /* Inner ethernet IP (target) */
-
     setup_eth_header(eth, inner_mac, external_mac);
     setup_ip_header((struct ip *)eth->payload, 17, 48, external_ip, inner_ip); /* UDP protocol, total length 48 */
+    ((struct ip *)eth->payload)->ident = swap16(packet_counter + 2000); /* Set unique ID */
     setup_udp_header(eth->payload + 20, 8080, 9090, 28); /* UDP header (8) + data (20) */
 
     /* Add test data */
     uint8_t *data = eth->payload + 20 + 8;
-    for (int i = 0; i < 20; i++) {
-        data[i] = 0x50 + (i % 10); /* Pattern: PQRSTUVWXY... */
-    }
+    fill_test_data(data, 20, 0x50); /* Pattern: PQRSTUVWXY... */
 
     uint16_t packet_length = 14 + 20 + 8 + 20; /* Ethernet + IP + UDP + data */
-    finalize_rx_packet(packet_data, packet_length);
+    
+    /* Flush cache to ensure data is written to memory */
+    seL4_ARM_VSpace_CleanInvalidate_Data(3, (uintptr_t)packet_data, ((uintptr_t)packet_data) + packet_length);
+    /* Update receive buffer descriptor using common function */
+    setup_rbd_entry(rbd, rx_sim_index, RBD_COUNT, packet_length);
 
-    microkit_dbg_puts("SIMULATE: Generated passthrough packet #");
+#if 1
+    microkit_dbg_puts(microkit_name);
+    microkit_dbg_puts(": Generated FORWARD packet #");
     put8(packet_counter);
     microkit_dbg_puts(" for data diode forwarding\n");
+#endif
 
-    advance_rx_index();
+    advance_buffer_index(&rx_sim_index, RBD_COUNT);
     microkit_notify(SIM_IRQ_CH);
 }
 
@@ -149,7 +111,11 @@ static void gen_forward(void) {
 static void gen_ping(void) {
     /* Check if receive buffer descriptor is available */
     if (!(rbd[rx_sim_index].flags & (1 << 15))) {
-        microkit_dbg_puts("SIMULATE: RX descriptor not empty, dropping ping packet\n");
+        microkit_dbg_puts("SIMULATE: RX descriptor ");
+        put8(rx_sim_index);
+        microkit_dbg_puts(" not empty (flags=");
+        puthex16(rbd[rx_sim_index].flags);
+        microkit_dbg_puts("), dropping PING packet\n");
         return;
     }
 
@@ -157,34 +123,31 @@ static void gen_ping(void) {
     volatile uint8_t *packet_data = (volatile uint8_t *)(packet_buffer_vaddr + (rx_sim_index * PACKET_BUFFER_SIZE));
     struct eth_header *eth = (struct eth_header *)packet_data;
 
-    /* Setup packet headers */
-    uint8_t external_mac[6] = {0x02, 0x42, 0xac, 0x11, 0x00, 0x02}; /* Simulated external MAC */
-    uint8_t external_ip[4] = {10, 141, 2, 50}; /* External device IP */
-
     setup_eth_header(eth, target_mac, external_mac);
     setup_ip_header((struct ip *)eth->payload, 1, 28, external_ip, target_ip); /* ICMP protocol, total length 28 */
+    ((struct ip *)eth->payload)->ident = swap16(packet_counter); /* Set unique ID */
 
     /* Build ICMP header */
     struct icmp *icmp_hdr = (struct icmp *)(eth->payload + 20);
-    icmp_hdr->type = 8; /* Echo request */
-    icmp_hdr->code = 0;
-    icmp_hdr->checksum = 0;
-    icmp_hdr->rest_of_header = swap16(packet_counter); /* Use packet counter as ping ID */
-    icmp_hdr->checksum = cksum((uint8_t *)icmp_hdr, 8); /* Calculate ICMP checksum */
+    setup_icmp_header(icmp_hdr, 8, 0, packet_counter); /* Echo request */
+    icmp_hdr->checksum = cksum((uint8_t *)icmp_hdr, 8);
 
     uint16_t packet_length = 14 + 20 + 8; /* Ethernet + IP + ICMP headers */
-    finalize_rx_packet(packet_data, packet_length);
+    
+    /* Flush cache to ensure data is written to memory */
+    seL4_ARM_VSpace_CleanInvalidate_Data(3, (uintptr_t)packet_data, ((uintptr_t)packet_data) + packet_length);
+
+    /* Update receive buffer descriptor using common function */
+    setup_rbd_entry(rbd, rx_sim_index, RBD_COUNT, packet_length);
 
 #if 1
     microkit_dbg_puts(microkit_name);
-    microkit_dbg_puts(": Simulated RX ping packet #");
+    microkit_dbg_puts(": Generated PING packet #");
     put8(packet_counter);
-    microkit_dbg_puts(" written to hardware buffer ");
-    put8(rx_sim_index);
-    microkit_dbg_puts("\n");
+    microkit_dbg_puts(" (ICMP echo request)\n");
 #endif
 
-    advance_rx_index();
+    advance_buffer_index(&rx_sim_index, RBD_COUNT);
     microkit_notify(SIM_IRQ_CH);
 }
 
@@ -203,17 +166,15 @@ static void gen_data(void) {
     struct eth_header *eth = (struct eth_header *)packet_data;
     uint8_t external_mac[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x01}; /* Different source MAC */
     uint8_t external_ip[4] = {192, 168, 1, 100}; /* External source IP */
-    uint8_t internal_ip[4] = {10, 141, 2, 200};  /* Internal destination IP */
 
     setup_eth_header(eth, target_mac, external_mac);
     setup_ip_header((struct ip *)eth->payload, 17, 48, external_ip, internal_ip); /* UDP protocol, total length 48 */
+    ((struct ip *)eth->payload)->ident = swap16(packet_counter + 1000); /* Set unique ID */
     setup_udp_header(eth->payload + 20, 12345, 54321, 28); /* UDP header (8) + data (20) */
 
     /* Add test data */
     uint8_t *data = eth->payload + 20 + 8;
-    for (int i = 0; i < 20; i++) {
-        data[i] = 0x40 + (i % 26); /* Simple pattern: @ABCDEFGH... */
-    }
+    fill_test_data(data, 20, 0x40); /* Pattern: @ABCDEFGH... */
 
     /* Set buffer descriptor */
     bd->data_length = 14 + 20 + 8 + 20; /* Ethernet + IP + UDP + data */
@@ -221,16 +182,13 @@ static void gen_data(void) {
 
 #if 1
     microkit_dbg_puts(microkit_name);
-    microkit_dbg_puts(": Generated shared memory packet #");
+    microkit_dbg_puts(": Generated DATA packet #");
     put8(packet_counter);
-    microkit_dbg_puts(" for transmission\n");
+    microkit_dbg_puts(" (UDP via shared memory)\n");
 #endif
 
     /* Advance output index */
-    output_index++;
-    if (output_index == BUFFER_MAX) {
-        output_index = 0;
-    }
+    advance_buffer_index(&output_index, BUFFER_MAX);
 
     microkit_notify(OUTER_INPUT_CH);
 }
@@ -239,13 +197,27 @@ static void gen_data(void) {
 static void gen_packet(void) {
     timer_count++;
 
-    /* Generate packets based on timer count and randomness */
-    uint32_t rand_val = simple_rand();
-
     packet_counter++;
 
     /* 40% ping, 30% data packet, 30% passthrough packet */
-    uint32_t packet_type = rand_val % 100;
+    uint32_t packet_type = get_packet_type();
+
+    /* Debug: show packet type distribution */
+#if 1
+    microkit_dbg_puts(microkit_name);
+    microkit_dbg_puts(": packet_type=");
+    put8(packet_type);
+    if (packet_type < 40) {
+        microkit_dbg_puts(" -> PING\n");
+        gen_ping();
+    } else if (packet_type < 70) {
+        microkit_dbg_puts(" -> DATA\n");
+        gen_data();
+    } else {
+        microkit_dbg_puts(" -> FORWARD\n");
+        gen_forward();
+    }
+#else
     if (packet_type < 40) {
         gen_ping();
     } else if (packet_type < 70) {
@@ -253,6 +225,7 @@ static void gen_packet(void) {
     } else {
         gen_forward();
     }
+#endif
 }
 
 /* Initialization */
@@ -289,9 +262,6 @@ void init(void) {
 
 /* Handle notifications */
 void notified(microkit_channel ch) {
-    /* Call periodic packet generation on any notification */
-    gen_packet();
-
     switch (ch) {
         case OUTER_INPUT_CH:
             /* Acknowledgment from outer ethernet INPUT_CH */

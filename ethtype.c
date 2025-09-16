@@ -2,6 +2,12 @@
 #include <util.h>
 #include <microkit.h>
 
+/* Constant definitions - MAC and IP addresses */
+const uint8_t outer_mac[6] = {0x00, 0x16, 0x3e, 0x12, 0x34, 0x56};
+const uint8_t inner_mac[6] = {0x00, 0x16, 0x3e, 0xab, 0xcd, 0xef};
+const uint8_t outer_ip[4] = {10, 141, 2, 80};
+const uint8_t inner_ip[4] = {10, 141, 2, 81};
+
 volatile uint64_t *shared_counter = (uint64_t *)(uintptr_t)0x1600000;
 volatile uint32_t *eth_raw = (uint32_t *)(uintptr_t)0x2000000;
 
@@ -52,7 +58,7 @@ bool ip_match(uint8_t *a, uint8_t *b)
         (a[3] == b[3]));
 }
 
-void set_mac(uint8_t *dst, uint8_t *src)
+void set_mac(uint8_t *dst, const uint8_t *src)
 {
     for (unsigned i = 0; i < 6; i++)
     {
@@ -60,7 +66,7 @@ void set_mac(uint8_t *dst, uint8_t *src)
     }
 }
 
-void set_ip(uint8_t *dst, uint8_t *src)
+void set_ip(uint8_t *dst, const uint8_t *src)
 {
     for (unsigned i = 0; i < 4; i++)
     {
@@ -114,11 +120,9 @@ void get_mac_addr(volatile struct regs *reg, uint8_t *mac)
 {
     // Set unique MAC addresses for known components
     if (mycmp(microkit_name, "eth_outer") == 0) {
-        mac[0] = 0x00; mac[1] = 0x16; mac[2] = 0x3e;
-        mac[3] = 0x12; mac[4] = 0x34; mac[5] = 0x56; // outer MAC
+        set_mac(mac, outer_mac); // Use outer_mac constant
     } else if (mycmp(microkit_name, "eth_inner") == 0) {
-        mac[0] = 0x00; mac[1] = 0x16; mac[2] = 0x3e;
-        mac[3] = 0xab; mac[4] = 0xcd; mac[5] = 0xef; // inner MAC
+        set_mac(mac, inner_mac); // Use inner_mac constant
     } else {
         // Original hardware reading logic for other components
         uint32_t l, h;
@@ -161,9 +165,9 @@ void dump_mac(uint8_t *mac)
 void get_ip_addr(uint8_t *ip)
 {
     if (mycmp(microkit_name, "eth_outer") == 0) {
-        ip[0] = 10; ip[1] = 141; ip[2] = 2; ip[3] = 80; // outer IP
+        set_ip(ip, outer_ip); // Use outer_ip constant
     } else if (mycmp(microkit_name, "eth_inner") == 0) {
-        ip[0] = 10; ip[1] = 141; ip[2] = 2; ip[3] = 81; // inner IP
+        set_ip(ip, inner_ip); // Use inner_ip constant
     } else {
         // Default IP for unknown components
         ip[0] = 10; ip[1] = 141; ip[2] = 2; ip[3] = 100;
@@ -179,5 +183,78 @@ void dump_ip(uint8_t *ip)
         {
             microkit_dbg_putc('.');
         }
+    }
+}
+
+void setup_icmp_header(struct icmp *icmp, uint8_t type, uint8_t code, uint16_t id)
+{
+    icmp->type = type;
+    icmp->code = code;
+    icmp->checksum = 0;
+    icmp->rest_of_header = swap16(id);
+}
+
+void fill_test_data(uint8_t *data, uint16_t len, uint8_t pattern_base)
+{
+    for (int i = 0; i < len; i++) {
+        if (pattern_base == 0x40) {
+            data[i] = 0x40 + (i % 26); /* Pattern: @ABCDEFGH... */
+        } else if (pattern_base == 0x50) {
+            data[i] = 0x50 + (i % 10); /* Pattern: PQRSTUVWXY... */
+        } else {
+            data[i] = pattern_base + (i % 16); /* Generic pattern */
+        }
+    }
+}
+
+void advance_buffer_index(unsigned *index, unsigned max_count)
+{
+    (*index)++;
+    if (*index >= max_count) {
+        *index = 0;
+    }
+}
+
+void setup_eth_header(struct eth_header *eth, const uint8_t *dest_mac, const uint8_t *src_mac)
+{
+    set_mac(eth->dest_mac, dest_mac);
+    set_mac(eth->src_mac, src_mac);
+    eth->ethertype = swap16(ETHERTYPE_IPV4);
+}
+
+void setup_ip_header(struct ip *ip_hdr, uint8_t protocol, uint16_t total_len, const uint8_t *src_ip, const uint8_t *dest_ip)
+{
+    ip_hdr->ver_ihl = 0x45;  /* Version 4, header length 20 bytes */
+    ip_hdr->tos = 0;
+    ip_hdr->len = swap16(total_len);
+    ip_hdr->ident = 0; /* Will be set by caller if needed */
+    ip_hdr->flags_frag = 0;
+    ip_hdr->ttl = 64;
+    ip_hdr->protocol = protocol;
+    set_ip(ip_hdr->source_address, src_ip);
+    set_ip(ip_hdr->dest_address, dest_ip);
+    ip_hdr->checksum = cksum((uint8_t *)ip_hdr, 20);
+}
+
+void setup_udp_header(uint8_t *udp_start, uint16_t src_port, uint16_t dst_port, uint16_t length)
+{
+    uint16_t *udp_src_port = (uint16_t *)udp_start;
+    uint16_t *udp_dst_port = (uint16_t *)(udp_start + 2);
+    uint16_t *udp_length = (uint16_t *)(udp_start + 4);
+    uint16_t *udp_checksum = (uint16_t *)(udp_start + 6);
+
+    *udp_src_port = swap16(src_port);
+    *udp_dst_port = swap16(dst_port);
+    *udp_length = swap16(length);
+    *udp_checksum = 0; /* Skip UDP checksum for simplicity */
+}
+
+void setup_rbd_entry(volatile struct rbd *rbd, unsigned index, unsigned max_count, uint16_t packet_length)
+{
+    /* Update receive buffer descriptor - simulate hardware reception */
+    rbd[index].data_length = packet_length;
+    rbd[index].flags = 0; /* Clear empty bit - packet ready for processing */
+    if (index == max_count - 1) {
+        rbd[index].flags |= (1 << 13); /* Set wrap bit for last buffer */
     }
 }

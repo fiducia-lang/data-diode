@@ -120,10 +120,7 @@ static void send_frame(uint8_t *d, unsigned int length)
     /* SEND */
     eth->tdar = (1 << 24); /* Transmit Descriptor Active Register - trigger transmission */
 
-    tbd_index++;
-    if (tbd_index == TBD_COUNT) {
-        tbd_index = 0;
-    }
+    advance_buffer_index(&tbd_index, TBD_COUNT);
 }
 
 static void eth_setup(void)
@@ -305,7 +302,6 @@ static void handle_rx(microkit_channel ch, volatile struct regs *eth)
                     if (mac_match(hdr->dest_mac, broadcast_mac)) {
                         microkit_dbg_puts("   broadcast mac address match\n");
                     }
-                    microkit_dbg_puts("\n");
         #endif
 
                 /* Check if packet is addressed to us (our MAC or broadcast) */
@@ -412,25 +408,26 @@ static void handle_rx(microkit_channel ch, volatile struct regs *eth)
         #endif
                                 /* Build ping reply packet */
                                 mycpy(temp_packet, packet,  rbd[rbd_index].data_length);
+                                struct eth_header *eth_hdr = (struct eth_header *)temp_packet;
+                                struct ip *ip_hdr = (struct ip *)eth_hdr->payload;
+                                uint8_t ip_header_len = (ip_hdr->ver_ihl & 0xf) * 4;
+                                struct icmp *icmp_hdr = (struct icmp *)(eth_hdr->payload + ip_header_len);
 
-                                struct eth_header *snd_hdr = (struct eth_header *)&temp_packet;
-                                /* Swap MAC addresses - reply to sender */
-                                set_mac(snd_hdr->dest_mac, hdr->src_mac);
-                                set_mac(snd_hdr->src_mac, mac);
-                                struct ip *snd_ip = (struct ip *)&snd_hdr->payload[0];
+                                /* Swap MAC addresses */
+                                uint8_t temp_mac[6];
+                                set_mac(temp_mac, eth_hdr->dest_mac);
+                                set_mac(eth_hdr->dest_mac, eth_hdr->src_mac);
+                                set_mac(eth_hdr->src_mac, mac);
 
                                 /* Swap IP addresses */
-                                set_mac(snd_ip->source_address, i->dest_address);
-                                set_ip(snd_ip->dest_address, i->source_address);
+                                uint8_t temp_ip[4];
+                                set_ip(temp_ip, ip_hdr->dest_address);
+                                set_ip(ip_hdr->dest_address, ip_hdr->source_address);
+                                set_ip(ip_hdr->source_address, my_ip);
 
-                                struct icmp *snd_icmp = (struct icmp *)(&snd_hdr->payload[header_len]);
-
-                                /* Convert request (type 8) to reply (type 0) */
-                                snd_icmp->type = 0;
-
-                                /* Recalculate ICMP checksum */
-                                snd_icmp->checksum = 0;
-                                snd_icmp->checksum = cksum((uint8_t *) snd_icmp, swap16(i->len) - header_len);//sizeof(struct icmp));
+                                /* Convert to ICMP reply */
+                                icmp_hdr->type = 0; /* Echo reply */
+                                icmp->checksum = cksum((uint8_t *)icmp_hdr, swap16(ip_hdr->len) - ip_header_len);
         #if 0
                                 microkit_dbg_puts("CHECKSUM: ");
                                 puthex16(snd_icmp->checksum);
@@ -442,9 +439,6 @@ static void handle_rx(microkit_channel ch, volatile struct regs *eth)
 
 
                     }
-        #if 0
-                    microkit_dbg_puts("\n");
-        #endif
                 }
         }
 #endif
@@ -463,10 +457,7 @@ static void handle_rx(microkit_channel ch, volatile struct regs *eth)
                 bd->data_length = rbd[rbd_index].data_length - 4; /* Subtract frame check sequence */
                 mycpy((void *)output_packet, packet, bd->data_length);
                 bd->flags = 1; /* Mark buffer as ready */
-                output_index++; /* Advance to next buffer */
-                if (output_index == BUFFER_MAX) {
-                    output_index = 0; /* Wrap around */
-                }
+                advance_buffer_index(&output_index, BUFFER_MAX); /* Advance to next buffer */
                 microkit_notify(OUTPUT_CH); /* Signal packet available */
             }
         }
@@ -480,14 +471,14 @@ make_avail:
         rbd[rbd_index].flags = flags;
 
         /* Advance to next buffer descriptor in ring */
-        rbd_index++;
-        if (rbd_index == RBD_COUNT) {
-            rbd_index = 0; /* Wrap around to beginning */
-        }
+        advance_buffer_index(&rbd_index, RBD_COUNT); /* Wrap around to beginning */
     }
 
     /* Restart receive engine to continue processing packets */
     eth->rdar = (1 << 24); /* Receive Descriptor Active Register - restart receive engine */
+    #if 1
+                    microkit_dbg_puts("\n");
+    #endif
 }
 
 static void handle_eth(microkit_channel ch, volatile struct regs *eth)
@@ -566,10 +557,7 @@ void notified(microkit_channel ch)
                 send_frame((void*)pkt, bd->data_length);
                 bd->flags = 0;
 
-                input_index++;
-                if (input_index == BUFFER_MAX) {
-                    input_index = 0;
-                }
+                advance_buffer_index(&input_index, BUFFER_MAX);
             }
             break;
 

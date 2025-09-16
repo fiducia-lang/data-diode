@@ -24,6 +24,12 @@
 #define ETHERTYPE_RARP 0x8035
 #define ETHERTYPE_IPV6 0x86DD
 
+extern const uint8_t outer_mac[6];     /* Outer ethernet MAC */
+extern const uint8_t inner_mac[6];     /* Inner ethernet MAC */
+extern const uint8_t outer_ip[4];     /* Outer ethernet IP */
+extern const uint8_t inner_ip[4];     /* Inner ethernet IP */
+
+
 #define PACKED __attribute__((aligned(2), __packed__))
 
 
@@ -210,12 +216,12 @@ char *ethertype_to_str(uint16_t ethertype);
 uint16_t swap16(uint16_t v);
 
 int mac_match(uint8_t *a, uint8_t *b);
-void set_mac(uint8_t *dst, uint8_t *src);
+void set_mac(uint8_t *dst, const uint8_t *src);
 void get_mac_addr(volatile struct regs *reg, uint8_t *mac);
 void dump_mac(uint8_t *mac);
 
 bool ip_match(uint8_t *a, uint8_t *b);
-void set_ip(uint8_t *dst, uint8_t *src);
+void set_ip(uint8_t *dst, const uint8_t *src);
 void get_ip_addr(uint8_t *ip);
 void dump_ip(uint8_t *ip);
 
@@ -223,5 +229,16 @@ void dump_reg(const char *name, uint32_t val);
 void dump_eth(const char *name, unsigned int x);
 
 uint16_t cksum(uint8_t *data, size_t len);
+
+// Utility functions
+void fill_test_data(uint8_t *data, uint16_t len, uint8_t pattern_base);
+void advance_buffer_index(unsigned *index, unsigned max_count);
+
+// Packet construction functions
+void setup_eth_header(struct eth_header *eth, const uint8_t *dest_mac, const uint8_t *src_mac);
+void setup_icmp_header(struct icmp *icmp, uint8_t type, uint8_t code, uint16_t id);
+void setup_ip_header(struct ip *ip_hdr, uint8_t protocol, uint16_t total_len, const uint8_t *src_ip, const uint8_t *dest_ip);
+void setup_udp_header(uint8_t *udp_start, uint16_t src_port, uint16_t dst_port, uint16_t length);
+void setup_rbd_entry(volatile struct rbd *rbd, unsigned index, unsigned max_count, uint16_t packet_length);
 
 #endif // ETHTYPE_H
