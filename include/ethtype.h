@@ -216,6 +216,7 @@ void dump_mac(uint8_t *mac);
 
 bool ip_match(uint8_t *a, uint8_t *b);
 void set_ip(uint8_t *dst, uint8_t *src);
+void get_ip_addr(uint8_t *ip);
 void dump_ip(uint8_t *ip);
 
 void dump_reg(const char *name, uint32_t val);

@@ -30,7 +30,7 @@ static unsigned tbd_index = 0; /* Current index in transmit descriptor ring buff
 static uint8_t mac[6];
 
 static uint8_t broadcast_mac[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
-static uint8_t my_ip[4] = { 10, 141, 2, 80 };
+static uint8_t my_ip[4];
 
 volatile struct regs *eth = (void *)(uintptr_t)0x2000000;
 
@@ -70,17 +70,15 @@ static void send_frame(uint8_t *d, unsigned int length)
         return;
     }
 
-#if 0
-    microkit_dbg_puts(microkit_name);
-    microkit_dbg_puts(": sending -- tbd_index: ");
-    puthex16(tbd_index);
-    microkit_dbg_puts(" - ");
-    {
-        uint64_t t;
-        asm volatile("mrs %0, cntpct_el0" : "=r"(t));
-        puthex64(t);
-    }
-    microkit_dbg_puts("\n");
+#if 1
+            microkit_dbg_puts(microkit_name);
+            microkit_dbg_puts(": sending -- tbd_index: ");
+            puthex16(tbd_index);
+            microkit_dbg_puts(" - ");
+            uint64_t t;
+            asm volatile("mrs %0, cntpct_el0" : "=r"(t));
+            puthex64(t);
+            microkit_dbg_puts("\n");
 #endif
 
     packet = (void *)(uintptr_t)(packet_buffer_vaddr + ((RBD_COUNT + tbd_index) * PACKET_BUFFER_SIZE));
@@ -102,6 +100,23 @@ static void send_frame(uint8_t *d, unsigned int length)
     /* read back flags */
     flags = tbd[tbd_index].flags;
 
+#if 1
+            struct eth_header *hdr = (struct eth_header *)packet;
+            microkit_dbg_puts(microkit_name);
+            microkit_dbg_puts(": Packet sent to network\n");
+            microkit_dbg_puts("   DEST MAC: ");
+            dump_mac(hdr->dest_mac);
+            microkit_dbg_puts("\n");
+            microkit_dbg_puts("   SRC MAC: ");
+            dump_mac(hdr->src_mac);
+            microkit_dbg_puts("\n");
+            microkit_dbg_puts("   Ethertype: ");
+            puthex16(swap16(hdr->ethertype));
+            microkit_dbg_puts("  (");
+            microkit_dbg_puts(ethertype_to_str(swap16(hdr->ethertype)));
+            microkit_dbg_puts(")\n");
+#endif
+
     /* SEND */
     eth->tdar = (1 << 24); /* Transmit Descriptor Active Register - trigger transmission */
 
@@ -114,8 +129,13 @@ static void send_frame(uint8_t *d, unsigned int length)
 static void eth_setup(void)
 {
     get_mac_addr(eth, mac);
-    microkit_dbg_puts("MAC: ");
+    microkit_dbg_puts("   MAC: ");
     dump_mac(mac);
+    microkit_dbg_puts("\n");
+
+    get_ip_addr(my_ip);
+    microkit_dbg_puts("   IP: ");
+    dump_ip(my_ip);
     microkit_dbg_puts("\n");
 
     rbd = (void *)ring_buffer_vaddr; /* Set up receive buffer descriptors */
@@ -154,14 +174,13 @@ static void eth_setup(void)
     eth->eimr = 0xffffffffUL; /* Ethernet Interrupt Mask Register - disable all interrupts */
 
     /* Set RDSR */
-    get_mac_addr(eth, mac);
-    microkit_dbg_puts("RING BUFFER ADDR=: ");
+    // get_mac_addr(eth, mac);
+    microkit_dbg_puts("   RING BUFFER ADDR=: ");
     puthex64((uintptr_t)ring_buffer_paddr);
     microkit_dbg_puts("\n");
 
     eth->erdsr = ring_buffer_paddr; /* Ethernet Receive Descriptor Start Register */
-    eth->etdsr = ring_buffer_paddr + (sizeof(struct rbd) * RBD_COUNT); /* Ethernet Transmit Descriptor Start Register */
-
+    eth->etdsr = ring_buffer_paddr + (sizeof(struct rbd) * RBD_COUNT); /* Ethernet Transmit Descriptor */
     eth->emrbr = 1536; /* Ethernet Maximum Receive Buffer Register */
 
     eth->ecr |= (1 << 8) | (1 << 5); /* Ethernet Control Register */
@@ -170,8 +189,8 @@ static void eth_setup(void)
 
     /* Set Enable  in ECR */
     eth->ecr |= 2; /* Ethernet Control Register - enable controller */
-    dump_reg("rcr", eth->rcr);
-    dump_reg("ecr", eth->ecr);
+    dump_reg("     rcr", eth->rcr);
+    dump_reg("     ecr", eth->ecr);
 
     eth->rdar = (1 << 24); /* Receive Descriptor Active Register - activate receive engine */
 
@@ -195,10 +214,12 @@ static void handle_rx(microkit_channel ch, volatile struct regs *eth)
         flags = rbd[rbd_index].flags; /* Get buffer status flags */
         packet_length = rbd[rbd_index].data_length; /* Get packet size */
 
-//        uint64_t c = get_sys_counter();
-//        microkit_dbg_puts("counter: ");
-//        puthex64(c);
-//        microkit_dbg_puts("\n");
+#if 0
+       uint64_t c = get_sys_counter();
+       microkit_dbg_puts("counter: ");
+       puthex64(c);
+       microkit_dbg_puts("\n");
+#endif
 
         if ((flags & (1 << 15))) {
             /* Check if buffer is empty (bit 15 set) - no more packets to process */
@@ -206,11 +227,12 @@ static void handle_rx(microkit_channel ch, volatile struct regs *eth)
         }
 
 
-#if 0
-        microkit_dbg_puts("rbd_index: ");
+#if 1
+        microkit_dbg_puts(microkit_name);
+        microkit_dbg_puts(": rbd_index: ");
         puthex16(rbd_index);
         dump_reg("  flags", flags);
-        microkit_dbg_puts(" -- length ");
+        microkit_dbg_puts("   -- length ");
         puthex16(rbd[rbd_index].data_length);
         microkit_dbg_puts("\n");
 #endif
@@ -230,9 +252,8 @@ static void handle_rx(microkit_channel ch, volatile struct regs *eth)
 
         if (packet_length == 0) {
             /* Validate packet - zero length indicates error condition */
-            microkit_dbg_puts("ETH: ");
             microkit_dbg_puts(microkit_name);
-            microkit_dbg_puts(" UNEXPECTED ZERO LENGTH RX PACKET rbd_index: ");
+            microkit_dbg_puts(": UNEXPECTED ZERO LENGTH RX PACKET rbd_index: ");
             puthex16(rbd_index);
             microkit_dbg_puts("\n");
             for (;;) { }
@@ -245,9 +266,8 @@ static void handle_rx(microkit_channel ch, volatile struct regs *eth)
         r = seL4_ARM_VSpace_Invalidate_Data(3, (uintptr_t)packet, ((uintptr_t)packet) + packet_length);
         if (r != 0) {
             microkit_dbg_puts("ERR: I\n");
-            microkit_dbg_puts("ETH: ");
             microkit_dbg_puts(microkit_name);
-            microkit_dbg_puts("  --  invalidate with: packet ");
+            microkit_dbg_puts(":  --  invalidate with: packet ");
             puthex64((uint64_t)packet);
             microkit_dbg_puts("    length: ");
             puthex16(packet_length);
@@ -264,32 +284,33 @@ static void handle_rx(microkit_channel ch, volatile struct regs *eth)
         if (mycmp(microkit_name, "eth_outer") == 0) {
                 struct eth_header *hdr = packet;
 
-                /* Check if packet is addressed to us (our MAC or broadcast) */
-                if (mac_match(hdr->dest_mac, mac) || mac_match(hdr->dest_mac, broadcast_mac)) {
-                    pass_through = false; /* Don't forward, we'll handle it */
         #if 1
                     microkit_dbg_puts(microkit_name);
                     microkit_dbg_puts(": Packet received\n");
-                    microkit_dbg_puts("DEST MAC: ");
+                    microkit_dbg_puts("   DEST MAC: ");
                     dump_mac(hdr->dest_mac);
                     microkit_dbg_puts("\n");
-                    microkit_dbg_puts("SRC MAC: ");
+                    microkit_dbg_puts("   SRC MAC: ");
                     dump_mac(hdr->src_mac);
                     microkit_dbg_puts("\n");
-                    microkit_dbg_puts("Ethertype: ");
+                    microkit_dbg_puts("   Ethertype: ");
                     puthex16(swap16(hdr->ethertype));
                     microkit_dbg_puts("  (");
                     microkit_dbg_puts(ethertype_to_str(swap16(hdr->ethertype)));
                     microkit_dbg_puts(")\n");
                     if (mac_match(hdr->dest_mac, mac)) {
-                        microkit_dbg_puts("exact match\n");
+                        microkit_dbg_puts("   exact mac address match\n");
                     }
 
                     if (mac_match(hdr->dest_mac, broadcast_mac)) {
-                        microkit_dbg_puts("broadcast match\n");
+                        microkit_dbg_puts("   broadcast mac address match\n");
                     }
                     microkit_dbg_puts("\n");
         #endif
+
+                /* Check if packet is addressed to us (our MAC or broadcast) */
+                if (mac_match(hdr->dest_mac, mac) || mac_match(hdr->dest_mac, broadcast_mac)) {
+                    pass_through = false; /* Don't forward, we'll handle it */
                     /* Handle ARP requests */
                     if (swap16(hdr->ethertype) == ETHERTYPE_ARP) {
                         struct arp *a = (struct arp *)&hdr->payload[0];
@@ -312,7 +333,6 @@ static void handle_rx(microkit_channel ch, volatile struct regs *eth)
                         dump_mac(a->sha);
                         microkit_dbg_puts("\n   arp.tha: ");
                         dump_mac(a->tha);
-                        microkit_dbg_puts("\n");
                         microkit_dbg_puts("\n");
         #endif
                         /* Check if this is an ARP request for our IP address */
@@ -352,9 +372,8 @@ static void handle_rx(microkit_channel ch, volatile struct regs *eth)
                         uint8_t header_len = (i->ver_ihl & 0xf) * 4; /* Extract IP header length */
         #if 1
                         microkit_dbg_puts(microkit_name);
-                        microkit_dbg_puts(": An IPv4 Packet\n");
+                        microkit_dbg_puts(": An IPv4 Packet with IP \n");
                         uint8_t version = i->ver_ihl >> 4;
-                        microkit_dbg_puts("IP\n");
                         microkit_dbg_puts("   ip.version: ");
                         put8(version);
                         microkit_dbg_puts("   ip.header_length: ");
@@ -370,22 +389,19 @@ static void handle_rx(microkit_channel ch, volatile struct regs *eth)
                         microkit_dbg_puts("\n   ip.dst: ");
                         dump_ip(i->dest_address);
                         microkit_dbg_puts("\n");
-                        microkit_dbg_puts("\n");
         #endif
                         /* Handle ICMP protocol (ping) */
                         if (i->protocol == 1) {
                             struct icmp *icmp = (struct icmp *)(&hdr->payload[header_len]);
         #if 1
                             microkit_dbg_puts(microkit_name);
-                            microkit_dbg_puts(": Ping IP request\n");
-                            microkit_dbg_puts("ICMP\n");
+                            microkit_dbg_puts(": Ping IP request with ICMP \n");
                             microkit_dbg_puts("   icmp.type: ");
                             put8(icmp->type);
                             microkit_dbg_puts("   icmp.code: ");
                             put8(icmp->code);
                             microkit_dbg_puts("   icmp.rest_of_header: ");
                             puthex16(swap16(icmp->rest_of_header));
-                            microkit_dbg_puts("\n");
                             microkit_dbg_puts("\n");
         #endif
 
@@ -440,7 +456,6 @@ static void handle_rx(microkit_channel ch, volatile struct regs *eth)
             volatile void *output_packet = (void *)(uintptr_t)(OUTPUT_BUFFER + (BUFFER_SIZE * output_index) + DATA_OFFSET);
             if (bd->flags == 1) {
                 /* Output buffer full - drop packet */
-                microkit_dbg_puts("ETH: ");
                 microkit_dbg_puts(microkit_name);
                 microkit_dbg_puts("dropping packet, no space in channel buffer\n");
             } else {
@@ -512,14 +527,6 @@ static void handle_eth(microkit_channel ch, volatile struct regs *eth)
     //microkit_irq_ack(ch);
 }
 
-static void example_constructor(void) __attribute__ ((constructor));
-
-static void example_constructor(void)
-{
-    microkit_dbg_puts("Example constructor\n");
-}
-
-
 void init(void)
 {
     microkit_dbg_puts(microkit_name);
@@ -528,8 +535,7 @@ void init(void)
     eth_setup();
 }
 
-void
-notified(microkit_channel ch)
+void notified(microkit_channel ch)
 {
     switch (ch) {
 
@@ -540,10 +546,9 @@ notified(microkit_channel ch)
             break;
 
         case INPUT_CH:
-#if 0
-            microkit_dbg_puts("ETH: ");
+#if 1
             microkit_dbg_puts(microkit_name);
-            microkit_dbg_puts("  got input notification\n");
+            microkit_dbg_puts(":  got input notification\n");
 #endif
             for (;;) {
                 volatile struct buffer_descriptor *bd = (void *)(uintptr_t)(INPUT_BUFFER + (BUFFER_SIZE * input_index));
@@ -551,10 +556,10 @@ notified(microkit_channel ch)
                 if (bd->flags == 0) {
                     break;
                 }
-#if 0
-                microkit_dbg_puts("ETH: packet: ");
+#if 1
+                microkit_dbg_puts("   packet: ");
                 puthex16(input_index);
-                microkit_dbg_puts("packet length: ");
+                microkit_dbg_puts("   packet length: ");
                 puthex16(bd->data_length);
                 microkit_dbg_puts("\n");
 #endif
@@ -570,17 +575,16 @@ notified(microkit_channel ch)
 
         case OUTPUT_CH:
 #if 0
-            microkit_dbg_puts("ETH: ");
             microkit_dbg_puts(microkit_name);
             microkit_dbg_puts("got output ack (is this needed?)\n");
 #endif
             break;
 
+#if 1
         case SIM_IRQ_CH:
-            microkit_dbg_puts(microkit_name);
-            microkit_dbg_puts(": got simulation IRQ notification\n");
             handle_rx(ch, eth);
             break;
+#endif
 
         default:
             microkit_dbg_puts(microkit_name);

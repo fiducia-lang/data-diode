@@ -34,8 +34,7 @@ static uint8_t pending_timeouts;
 #define CNT 9
 
 
-void
-init(void)
+void init(void)
 {
     microkit_dbg_puts(microkit_name);
     microkit_dbg_puts(": init function running\n");
@@ -64,8 +63,7 @@ init(void)
     microkit_dbg_puts("\n");
 }
 
-void
-notified(microkit_channel ch)
+void notified(microkit_channel ch)
 {
     switch (ch) {
 
@@ -84,11 +82,16 @@ notified(microkit_channel ch)
                 microkit_channel microkit_current_channel = active_channel;
                 timeouts[microkit_current_channel] = 0;
                 /* FIXME: set the next timeout if any are available */
-#if 0
+#if 1
             microkit_dbg_puts("GPT: irq sr=");
             puthex32(sr);
             microkit_dbg_puts(" cnt=");
             puthex32(gpt[0x24 / 4]);
+            microkit_dbg_puts("\n");
+            microkit_dbg_puts("GPT: timeout ch = ");
+            puthex32(microkit_current_channel);
+            microkit_dbg_puts(" at ");
+            puthex32((uint32_t)current_timeout);
             microkit_dbg_puts("\n");
 #endif
                 microkit_notify(microkit_current_channel);
@@ -137,8 +140,7 @@ static uint64_t get_ticks(void) {
     return (overflow << 32) | cnt;
 }
 
-seL4_MessageInfo_t
-protected(microkit_channel ch, microkit_msginfo msginfo)
+seL4_MessageInfo_t protected(microkit_channel ch, microkit_msginfo msginfo)
 {
     switch (microkit_msginfo_get_label(msginfo)) {
         case 0:
@@ -168,10 +170,13 @@ protected(microkit_channel ch, microkit_msginfo msginfo)
             } else {
                 pending_timeouts++;
             }
-#if 0
+#if 1
+            microkit_dbg_puts("GPT: current ticks: ");
+            puthex64(cur_ticks);
+            microkit_dbg_puts("\n");
             microkit_dbg_puts("GPT: set timeout ch = ");
             puthex32(ch);
-            microkit_dbg_puts(" - " );
+            microkit_dbg_puts(" to " );
             puthex32((uint32_t)timeouts[ch]);
             microkit_dbg_puts("\n");
 #endif

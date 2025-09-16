@@ -112,16 +112,26 @@ uint16_t cksum(uint8_t *d, size_t len)
 
 void get_mac_addr(volatile struct regs *reg, uint8_t *mac)
 {
-    uint32_t l, h;
-    l = reg->paddr1;
-    h = reg->paddr2;
+    // Set unique MAC addresses for known components
+    if (mycmp(microkit_name, "eth_outer") == 0) {
+        mac[0] = 0x00; mac[1] = 0x16; mac[2] = 0x3e;
+        mac[3] = 0x12; mac[4] = 0x34; mac[5] = 0x56; // outer MAC
+    } else if (mycmp(microkit_name, "eth_inner") == 0) {
+        mac[0] = 0x00; mac[1] = 0x16; mac[2] = 0x3e;
+        mac[3] = 0xab; mac[4] = 0xcd; mac[5] = 0xef; // inner MAC
+    } else {
+        // Original hardware reading logic for other components
+        uint32_t l, h;
+        l = reg->paddr1;
+        h = reg->paddr2;
 
-    mac[0] = l >> 24;
-    mac[1] = l >> 16 & 0xff;
-    mac[2] = l >> 8 & 0xff;
-    mac[3] = l & 0xff;
-    mac[4] = h >> 24;
-    mac[5] = h >> 16 & 0xff;
+        mac[0] = l >> 24;
+        mac[1] = l >> 16 & 0xff;
+        mac[2] = l >> 8 & 0xff;
+        mac[3] = l & 0xff;
+        mac[4] = h >> 24;
+        mac[5] = h >> 16 & 0xff;
+    }
 }
 
 int mac_match(uint8_t *m1, uint8_t *m2)
@@ -145,6 +155,18 @@ void dump_mac(uint8_t *mac)
         {
             microkit_dbg_putc(':');
         }
+    }
+}
+
+void get_ip_addr(uint8_t *ip)
+{
+    if (mycmp(microkit_name, "eth_outer") == 0) {
+        ip[0] = 10; ip[1] = 141; ip[2] = 2; ip[3] = 80; // outer IP
+    } else if (mycmp(microkit_name, "eth_inner") == 0) {
+        ip[0] = 10; ip[1] = 141; ip[2] = 2; ip[3] = 81; // inner IP
+    } else {
+        // Default IP for unknown components
+        ip[0] = 10; ip[1] = 141; ip[2] = 2; ip[3] = 100;
     }
 }
 
