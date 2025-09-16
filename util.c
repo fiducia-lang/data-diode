@@ -49,6 +49,8 @@ void puthex32(uint32_t x) {
     buffer[9] = hexchar(x & 0xf);
     buffer[10] = 0;
     microkit_dbg_puts(buffer);
+    microkit_dbg_puts(" : ");
+    microkit_dbg_put32(x);
 }
 
 void puthex64(uint64_t x) {

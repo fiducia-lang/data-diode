@@ -7,6 +7,16 @@
 extern "C" {
 #endif
 
+#define BUFFER_SIZE (2 * 1024)
+#define DATA_OFFSET 64
+
+#define BUFFER_MAX 1024
+
+struct buffer_descriptor {
+    uint16_t data_length;
+    uint16_t flags;
+};
+
 char decchar(unsigned int v);
 void put8(uint8_t x);
 char hexchar(unsigned int v);
