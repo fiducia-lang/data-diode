@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE nta PUBLIC '-//Uppaal Team//DTD Flat System 1.6//EN' 'http://www.it.uu.se/research/group/darts/uppaal/flat-1_6.dtd'>
+<nta>
+	<declaration>// OuterEther &lt;&gt; DataDiode PDs
+string eth_outer_output;
+// Asynchronous channel (no-block)
+broadcast chan outer_out; 
+
+// InnerEther &lt;&gt; DataDiode PDs
+string eth_inner_input;
+// Asynchronous channel (no-block)
+broadcast chan inner_in;
+
+//Ghost varibale recording the data outside network sees
+string network_observer;
+
+// There should be no shared memory locations between outer and inner ethernet ddevices
+</declaration>
+	<template>
+		<name x="5" y="5">OuterEther</name>
+		<declaration>// Local ethernet device configuration
+const int mac = 100000, broadcast_mac = 100100, ip4=1111;
+int eth, rbd;
+string tbd; //hardware register that is to be sent to network
+
+chan irq;
+broadcast chan in, out;
+
+void eth_setup() 
+{
+    eth = 0;
+    rbd = 0;
+    tbd = "";
+}
+
+void handle_eth(i){ //hardware interupt
+    //iterate through all packets;
+    //for each packet, first, perform checks on 
+            // 1) if buffer is empty
+            // 2) if packet has length 0
+            // 3) if invalid cache, halt execution if this happens. 
+        //else
+
+        // if it is outer ethernet device and the packet's destination mac matches with my mac or my broadcast mac
+            // 1) Handle ARP requests, send the frame to be picked up by hardware
+            // 2) Handle IPv4 packets -&gt; ICMP protocol -&gt; ping request, send the frame to be picked up by hardware
+        // else forward packet: copy packet to output buffer and notify via output channel
+    
+}</declaration>
+		<location id="id0" x="-306" y="-280">
+			<name x="-316" y="-314">Init</name>
+		</location>
+		<location id="id1" x="-102" y="-280">
+			<name x="-112" y="-314">notified</name>
+		</location>
+		<location id="id2" x="-306" y="-153">
+			<name x="-408" y="-161">handle_eth</name>
+			<committed/>
+		</location>
+		<location id="id3" x="93" y="-153">
+			<name x="110" y="-161">read_input_buffer</name>
+		</location>
+		<location id="id4" x="-102" y="0">
+			<name x="-136" y="17">send_frame</name>
+		</location>
+		<init ref="id0"/>
+		<transition id="id5">
+			<source ref="id1"/>
+			<target ref="id1"/>
+			<label kind="synchronisation" x="-119" y="-365">out?</label>
+			<nail x="-68" y="-339"/>
+			<nail x="-136" y="-339"/>
+		</transition>
+		<transition id="id6">
+			<source ref="id3"/>
+			<target ref="id4"/>
+		</transition>
+		<transition id="id7">
+			<source ref="id2"/>
+			<target ref="id4"/>
+		</transition>
+		<transition id="id8">
+			<source ref="id4"/>
+			<target ref="id1"/>
+		</transition>
+		<transition id="id9">
+			<source ref="id1"/>
+			<target ref="id3"/>
+			<label kind="synchronisation" x="8" y="-246">in?</label>
+		</transition>
+		<transition id="id10">
+			<source ref="id1"/>
+			<target ref="id2"/>
+			<label kind="synchronisation" x="-229" y="-246">irq?</label>
+		</transition>
+		<transition id="id11">
+			<source ref="id0"/>
+			<target ref="id1"/>
+			<label kind="assignment" x="-255" y="-305">eth_setup()</label>
+		</transition>
+	</template>
+	<template>
+		<name>DataDiode</name>
+		<location id="id12" x="0" y="0">
+		</location>
+		<init ref="id12"/>
+	</template>
+	<template>
+		<name>InnerEther</name>
+		<declaration>// Local ethernet device configuration
+const int mac = 000000, broadcast_mac = 000000, ip4=0000;
+int eth, rbd, tbd;
+chan irq;
+broadcast chan in, out;
+
+void eth_setup() 
+{
+    mac = 0;
+    broadcast_mac = 1;
+    ip = 2;
+    eth = 0;
+    rbd = 0;
+    tbd = 0;
+}</declaration>
+		<location id="id13" x="0" y="0">
+		</location>
+		<init ref="id13"/>
+	</template>
+	<system>// Place template instantiations here.
+Process = Template();
+// List one or more processes to be composed into a system.
+system Process;
+</system>
+	<queries>
+		<query>
+			<formula/>
+			<comment/>
+		</query>
+	</queries>
+</nta>
