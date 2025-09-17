@@ -1,51 +1,70 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE nta PUBLIC '-//Uppaal Team//DTD Flat System 1.6//EN' 'http://www.it.uu.se/research/group/darts/uppaal/flat-1_6.dtd'>
 <nta>
-	<declaration>// OuterEther &lt;&gt; DataDiode PDs
+	<declaration>
+// OuterEther &lt;&gt; Network
+broadcast chan irq;
+urgent chan deliver;
+
+// OuterEther &lt;&gt; DataDiode PDs
 string eth_outer_output;
 // Asynchronous channel (no-block)
-broadcast chan outer_out; 
+broadcast chan outer_in, outer_out; 
 
 // InnerEther &lt;&gt; DataDiode PDs
 string eth_inner_input;
 // Asynchronous channel (no-block)
-broadcast chan inner_in;
+broadcast chan inner_in, inner_out;
 
-//Ghost varibale recording the data outside network sees
-string network_observer;
+//Ethernet data types
+const int N = 2;
+typedef int[0..N] ether_t;
+//IPV4 = 0; DATA = 1; FWD = 2;
+
+struct pkt {
+    int dest_mac,
+    int src_mac,
+    ether_t type
+}
+
+//the outer tbd and rbd are shared with network
+bool rbd_avail;
+pkt outer_rbd;
+
+bool tbd_avail;
+pkt outer_tbd;
+
+//bool pkt_array_st [10,10]; //ghost variable remembering buffer availability
+//rbd = [pkt]; //receive buffer (from network)
+//tbd = [pkt]; //transimission buffer (to network)
 
 // There should be no shared memory locations between outer and inner ethernet ddevices
 </declaration>
 	<template>
 		<name x="5" y="5">OuterEther</name>
 		<declaration>// Local ethernet device configuration
-const int mac = 100000, broadcast_mac = 100100, ip4=1111;
-int eth, rbd;
-string tbd; //hardware register that is to be sent to network
+const int mac = 100000;
+
+const int IPV4 = 0;
+const int DATA = 1;
+const int FWD = 2;
 
 chan irq;
 broadcast chan in, out;
 
 void eth_setup() 
 {
-    eth = 0;
-    rbd = 0;
-    tbd = "";
+    rbd_avail = true;
+    rbd_avail = true;
 }
 
-void handle_eth(i){ //hardware interupt
-    //iterate through all packets;
-    //for each packet, first, perform checks on 
-            // 1) if buffer is empty
-            // 2) if packet has length 0
-            // 3) if invalid cache, halt execution if this happens. 
-        //else
+void read_rbd(){
+    tbd = rbd;
+    rbd_avail = true;
+}
 
-        // if it is outer ethernet device and the packet's destination mac matches with my mac or my broadcast mac
-            // 1) Handle ARP requests, send the frame to be picked up by hardware
-            // 2) Handle IPv4 packets -&gt; ICMP protocol -&gt; ping request, send the frame to be picked up by hardware
-        // else forward packet: copy packet to output buffer and notify via output channel
-    
+void update_tbd(){
+    tbd_avail = true;
 }</declaration>
 		<location id="id0" x="-306" y="-280">
 			<name x="-316" y="-314">Init</name>
@@ -78,10 +97,14 @@ void handle_eth(i){ //hardware interupt
 		<transition id="id7">
 			<source ref="id2"/>
 			<target ref="id4"/>
+			<label kind="guard" x="-365" y="-93">rbd.type == IPV4</label>
+			<label kind="assignment" x="-314" y="-68">read_rbd()</label>
 		</transition>
 		<transition id="id8">
 			<source ref="id4"/>
 			<target ref="id1"/>
+			<label kind="synchronisation" x="-102" y="-157">deliver!</label>
+			<label kind="assignment" x="-102" y="-140">update_tbd()</label>
 		</transition>
 		<transition id="id9">
 			<source ref="id1"/>
@@ -91,7 +114,7 @@ void handle_eth(i){ //hardware interupt
 		<transition id="id10">
 			<source ref="id1"/>
 			<target ref="id2"/>
-			<label kind="synchronisation" x="-229" y="-246">irq?</label>
+			<label kind="synchronisation" x="-255" y="-246">irq?</label>
 		</transition>
 		<transition id="id11">
 			<source ref="id0"/>
@@ -100,10 +123,60 @@ void handle_eth(i){ //hardware interupt
 		</transition>
 	</template>
 	<template>
-		<name>DataDiode</name>
-		<location id="id12" x="0" y="0">
+		<name>Network_Ext</name>
+		<declaration>const int outer_mac = 100000;
+const int inner_mac = 000000;
+const int extnl_mac = 200000;
+
+//attacker
+pkt observer;
+
+update_rbd(t){
+    if (t == 0 || t == 1){
+        rbd = {outer_mac, externl_mac, t};
+    } else {
+        rbd = {inner_mac, externl_mac, t};
+    }
+    rbd_avail = false;
+}
+
+update_observer(){
+    observer = tbd;
+}</declaration>
+		<location id="id12" x="-144" y="-187">
+			<name x="-154" y="-221">Ready</name>
+		</location>
+		<location id="id13" x="-212" y="-34">
+			<committed/>
 		</location>
 		<init ref="id12"/>
+		<transition id="id14">
+			<source ref="id12"/>
+			<target ref="id12"/>
+			<label kind="synchronisation" x="0" y="-153">deliver?</label>
+			<label kind="assignment" x="8" y="-127">update_observer()</label>
+			<nail x="-34" y="-25"/>
+			<nail x="34" y="-187"/>
+		</transition>
+		<transition id="id15">
+			<source ref="id13"/>
+			<target ref="id12"/>
+			<nail x="-306" y="-187"/>
+		</transition>
+		<transition id="id16">
+			<source ref="id12"/>
+			<target ref="id13"/>
+			<label kind="select" x="-221" y="-119">t : ether_t</label>
+			<label kind="guard" x="-195" y="-144">rbd_avail</label>
+			<label kind="synchronisation" x="-204" y="-102">irq[t]!</label>
+			<label kind="assignment" x="-229" y="-85">update_rbd(t)</label>
+		</transition>
+	</template>
+	<template>
+		<name>DataDiode</name>
+		<location id="id17" x="0" y="0">
+		</location>
+		<init ref="id17"/>
 	</template>
 	<template>
 		<name>InnerEther</name>
@@ -122,9 +195,9 @@ void eth_setup()
     rbd = 0;
     tbd = 0;
 }</declaration>
-		<location id="id13" x="0" y="0">
+		<location id="id18" x="0" y="0">
 		</location>
-		<init ref="id13"/>
+		<init ref="id18"/>
 	</template>
 	<system>// Place template instantiations here.
 Process = Template();
