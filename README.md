@@ -1,5 +1,11 @@
 # data-diode
-A simple Ether Driver built on seL4
+A simple data diode application built on seL4 enables a unidirectional communication between external and internal network.
+
+## Folder Structure
+- `include` folder contains the header files for data diode application.
+- `src` folder contains the implementation of the function declaration in header files.
+- `uppaal` folder contains the model file of data diode in timed automata, executable by the tool Uppaal and the instrcutions to model check this model.
+- The remain files includes the C files for each protection domain implementation, the system description file `datadeiode.system` and the `Makefile` to build and run the system.
 
 # Setup Development Enviroment
 ## Microkit SDK

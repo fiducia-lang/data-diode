@@ -503,7 +503,7 @@ system DataDiode, InnerEther, IntNetwork, OuterEther, ExtNetwork;</system>
 		<query>
 			<formula>E&lt;&gt;ExtNetwork.observer.src == InnerEther.mac</formula>
 			<comment/>
-			<result outcome="success" type="quality" timestamp="2025-09-17 14:49:01 +1000">
+			<result outcome="failure" type="quality" timestamp="2025-09-17 14:59:24 +1000">
 			</result>
 		</query>
 	</queries>
