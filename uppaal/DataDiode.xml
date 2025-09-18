@@ -1,0 +1,510 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE nta PUBLIC '-//Uppaal Team//DTD Flat System 1.6//EN' 'http://www.it.uu.se/research/group/darts/uppaal/flat-1_6.dtd'>
+<nta>
+	<declaration>//Ethernet data types
+const int N = 3; //number of packet types
+typedef int[0,N-1] ether_t;
+
+const int IPV4 = 0;
+const int DATA = 1;
+const int FWD = 2;
+
+// OuterEther &lt;&gt; External Network
+broadcast chan outer_irq;
+urgent chan outer_deliver;
+//the outer tbd and rbd are shared with network
+bool outer_rbd_avail;
+struct {
+    int dest;
+    int src;
+    ether_t type;
+} outer_rbd; //receive buffer (from network)
+
+bool outer_tbd_avail;
+struct {
+    int dest;
+    int src;
+    ether_t type;
+} outer_tbd; //transimission buffer (to network)
+
+//rbd = [pkt]; 
+//tbd = [pkt]; 
+
+// OuterEther &lt;&gt; DataDiode
+struct {
+    int dest;
+    int src;
+    ether_t type;
+} outer_out_buf;
+// Asynchronous channel (no-block)
+broadcast chan outer_in, outer_out; 
+
+// InnerEther &lt;&gt; DataDiode
+struct {
+    int dest;
+    int src;
+    ether_t type;
+} inner_in_buf;
+// Asynchronous channel (no-block)
+broadcast chan inner_in, inner_out;
+
+// InnerEther &lt;&gt; Internal Network
+broadcast chan inner_irq;
+urgent chan inner_deliver;
+//the outer tbd and rbd are shared with network
+bool inner_rbd_avail;
+struct {
+    int dest;
+    int src;
+    ether_t type;
+} inner_rbd; //receive buffer (from network)
+
+bool inner_tbd_avail;
+struct {
+    int dest;
+    int src;
+    ether_t type;
+} inner_tbd; //transimission buffer (to network)
+// There should be no shared memory locations between outer and inner ethernet ddevices
+</declaration>
+	<template>
+		<name>IntNetwork</name>
+		<declaration>const int inner_mac = 1;
+const int outer_mac = 2;
+const int ext_mac = 3;
+const int int_mac = 4;
+
+void update_rbd(ether_t t){
+    if (t == 0){
+        inner_rbd.dest = inner_mac;
+        inner_rbd.src  = int_mac;
+        inner_rbd.type = IPV4;
+    } else if (t == 1){
+        inner_rbd.dest = int_mac;
+        inner_rbd.src = inner_mac;
+        inner_rbd.type = DATA;
+    } else {
+        inner_rbd.dest = ext_mac;
+        inner_rbd.src  = inner_mac;
+        inner_rbd.type = FWD;
+    }
+    inner_rbd_avail = false;
+}
+</declaration>
+		<location id="id0" x="-144" y="-187">
+			<name x="-154" y="-221">Ready</name>
+		</location>
+		<location id="id1" x="-212" y="-34">
+			<committed/>
+		</location>
+		<init ref="id0"/>
+		<transition id="id2">
+			<source ref="id0"/>
+			<target ref="id0"/>
+			<label kind="synchronisation" x="8" y="-119">inner_deliver?</label>
+			<nail x="-34" y="-25"/>
+			<nail x="34" y="-187"/>
+		</transition>
+		<transition id="id3">
+			<source ref="id1"/>
+			<target ref="id0"/>
+			<nail x="-306" y="-187"/>
+		</transition>
+		<transition id="id4">
+			<source ref="id0"/>
+			<target ref="id1"/>
+			<label kind="select" x="-221" y="-127">t : ether_t</label>
+			<label kind="guard" x="-195" y="-152">inner_rbd_avail</label>
+			<label kind="synchronisation" x="-204" y="-110">inner_irq!</label>
+			<label kind="assignment" x="-229" y="-93">update_rbd(t)</label>
+		</transition>
+	</template>
+	<template>
+		<name x="5" y="5">OuterEther</name>
+		<declaration>// Local ethernet device configuration
+const int mac = 2;
+
+//input buffer
+struct {
+    int dest;
+    int src;
+    ether_t type;
+} in_buf;
+
+void eth_setup() 
+{
+    outer_rbd_avail = true;
+    outer_tbd_avail = true;
+}
+
+void reply_ip(){
+    outer_tbd.dest = outer_rbd.src;
+    outer_tbd.src = mac;
+    outer_tbd.type = IPV4;
+    outer_rbd_avail = true;
+    outer_tbd_avail = false;
+}
+
+void update_tbd(){
+    outer_tbd_avail = true;
+}
+
+void update_in_buf(){
+    in_buf = outer_rbd;
+    outer_rbd_avail = true;
+}
+
+void reply_data(){
+    outer_tbd.dest = in_buf.src;
+    outer_tbd.src = mac;
+    outer_tbd.type = DATA;
+    outer_tbd_avail = false;
+}
+
+void forward_pkt(){
+    outer_tbd = in_buf;
+    outer_tbd_avail = false;
+}
+
+void update_out_buf(){
+    outer_out_buf = outer_rbd;
+    outer_rbd_avail = true;
+}
+</declaration>
+		<location id="id5" x="-306" y="-280">
+			<name x="-316" y="-314">Init</name>
+		</location>
+		<location id="id6" x="-102" y="-280">
+			<name x="-112" y="-314">notified</name>
+		</location>
+		<location id="id7" x="-306" y="-153">
+			<name x="-408" y="-161">handle_eth</name>
+			<committed/>
+		</location>
+		<location id="id8" x="93" y="-153">
+			<name x="110" y="-161">read_input_buffer</name>
+			<committed/>
+		</location>
+		<location id="id9" x="-102" y="0">
+			<name x="-136" y="17">send_pkt</name>
+			<committed/>
+		</location>
+		<location id="id10" x="-527" y="0">
+			<name x="-603" y="17">handle_input</name>
+			<committed/>
+		</location>
+		<init ref="id5"/>
+		<transition id="id11">
+			<source ref="id7"/>
+			<target ref="id6"/>
+			<label kind="guard" x="-561" y="-272">!outer_rbd_avail &amp;&amp;
+outer_rbd.dest != mac &amp;&amp;
+outer_rbd.type == FWD</label>
+			<label kind="synchronisation" x="-510" y="-374">outer_out!</label>
+			<label kind="assignment" x="-527" y="-399">update_out_buf()</label>
+			<nail x="-544" y="-289"/>
+			<nail x="-314" y="-425"/>
+		</transition>
+		<transition id="id12">
+			<source ref="id10"/>
+			<target ref="id9"/>
+			<label kind="assignment" x="-365" y="8">reply_data()</label>
+		</transition>
+		<transition id="id13">
+			<source ref="id7"/>
+			<target ref="id10"/>
+			<label kind="guard" x="-561" y="-127">!outer_rbd_avail &amp;&amp;
+outer_rbd.dest != mac &amp;&amp;
+outer_rbd.type == DATA</label>
+			<label kind="assignment" x="-603" y="-59">update_in_buf()</label>
+		</transition>
+		<transition id="id14">
+			<source ref="id6"/>
+			<target ref="id6"/>
+			<label kind="synchronisation" x="-119" y="-365">outer_out?</label>
+			<nail x="-68" y="-339"/>
+			<nail x="-136" y="-339"/>
+		</transition>
+		<transition id="id15">
+			<source ref="id8"/>
+			<target ref="id9"/>
+			<label kind="assignment" x="-84" y="-76">forward_pkt()</label>
+		</transition>
+		<transition id="id16">
+			<source ref="id7"/>
+			<target ref="id9"/>
+			<label kind="guard" x="-357" y="-119">!outer_rbd_avail &amp;&amp; 
+outer_rbd.dest == mac &amp;&amp;
+outer_rbd.type == IPV4</label>
+			<label kind="assignment" x="-246" y="-51">reply_ip()</label>
+		</transition>
+		<transition id="id17">
+			<source ref="id9"/>
+			<target ref="id6"/>
+			<label kind="guard" x="-102" y="-174">!outer_tbd_avail</label>
+			<label kind="synchronisation" x="-102" y="-157">outer_deliver!</label>
+			<label kind="assignment" x="-102" y="-140">update_tbd()</label>
+		</transition>
+		<transition id="id18">
+			<source ref="id6"/>
+			<target ref="id8"/>
+			<label kind="synchronisation" x="8" y="-246">outer_in?</label>
+		</transition>
+		<transition id="id19">
+			<source ref="id6"/>
+			<target ref="id7"/>
+			<label kind="synchronisation" x="-255" y="-246">outer_irq?</label>
+		</transition>
+		<transition id="id20">
+			<source ref="id5"/>
+			<target ref="id6"/>
+			<label kind="assignment" x="-255" y="-305">eth_setup()</label>
+		</transition>
+	</template>
+	<template>
+		<name>ExtNetwork</name>
+		<declaration>const int inner_mac = 1;
+const int outer_mac = 2;
+const int ext_mac = 3;
+
+//attacker
+struct {
+    int dest;
+    int src;
+    ether_t type;
+} observer;
+
+void update_rbd(ether_t t){
+    if (t == 0){
+        outer_rbd.dest = outer_mac;
+        outer_rbd.src  = ext_mac;
+        outer_rbd.type = IPV4;
+    } else if (t == 1){
+        outer_rbd.dest = ext_mac;
+        outer_rbd.src = outer_mac;
+        outer_rbd.type = DATA;
+    } else {
+        outer_rbd.dest = inner_mac;
+        outer_rbd.src  = ext_mac;
+        outer_rbd.type = FWD;
+    }
+    outer_rbd_avail = false;
+}
+
+void update_observer(){
+    observer = outer_tbd;
+}</declaration>
+		<location id="id21" x="-144" y="-187">
+			<name x="-154" y="-221">Ready</name>
+		</location>
+		<location id="id22" x="-212" y="-34">
+			<name x="-246" y="-17">pkt_arrived</name>
+			<committed/>
+		</location>
+		<init ref="id21"/>
+		<transition id="id23">
+			<source ref="id21"/>
+			<target ref="id21"/>
+			<label kind="synchronisation" x="0" y="-153">outer_deliver?</label>
+			<label kind="assignment" x="8" y="-127">update_observer()</label>
+			<nail x="-34" y="-25"/>
+			<nail x="34" y="-187"/>
+		</transition>
+		<transition id="id24">
+			<source ref="id22"/>
+			<target ref="id21"/>
+			<nail x="-306" y="-187"/>
+		</transition>
+		<transition id="id25">
+			<source ref="id21"/>
+			<target ref="id22"/>
+			<label kind="select" x="-221" y="-127">t : ether_t</label>
+			<label kind="guard" x="-195" y="-152">outer_rbd_avail</label>
+			<label kind="synchronisation" x="-204" y="-110">outer_irq!</label>
+			<label kind="assignment" x="-229" y="-93">update_rbd(t)</label>
+		</transition>
+	</template>
+	<template>
+		<name>DataDiode</name>
+		<declaration>void transfer(){
+    inner_in_buf = outer_out_buf;
+}</declaration>
+		<location id="id26" x="-102" y="-153">
+			<name x="-112" y="-187">Init</name>
+		</location>
+		<location id="id27" x="-102" y="25">
+			<name x="-127" y="42">forward</name>
+			<committed/>
+		</location>
+		<init ref="id26"/>
+		<transition id="id28">
+			<source ref="id27"/>
+			<target ref="id26"/>
+			<label kind="synchronisation" x="-246" y="-76">inner_in!</label>
+			<nail x="-170" y="-68"/>
+		</transition>
+		<transition id="id29">
+			<source ref="id26"/>
+			<target ref="id27"/>
+			<label kind="synchronisation" x="-68" y="-110">outer_out?</label>
+			<label kind="assignment" x="-59" y="-68">transfer()</label>
+			<nail x="-42" y="-68"/>
+		</transition>
+	</template>
+	<template>
+		<name>InnerEther</name>
+		<declaration>// Local ethernet device configuration
+const int mac = 1;
+
+//onput buffer
+struct {
+    int dest;
+    int src;
+    ether_t type;
+} out_buf;
+
+void eth_setup() 
+{
+    inner_rbd_avail = true;
+    inner_tbd_avail = true;
+}
+
+void reply_ip(){
+    inner_tbd.dest = inner_rbd.src;
+    inner_tbd.src = mac;
+    inner_tbd.type = IPV4;
+    inner_rbd_avail = true;
+    inner_tbd_avail = false;
+}
+
+void update_tbd(){
+    inner_tbd_avail = true;
+}
+
+void update_in_buf(){
+    inner_in_buf = inner_rbd;
+    inner_rbd_avail = true;
+}
+
+void reply_data(){
+    inner_tbd.dest = inner_in_buf.src;
+    inner_tbd.src = mac;
+    inner_tbd.type = DATA;
+    inner_tbd_avail = false;
+}
+
+void forward_pkt(){
+    inner_tbd = inner_in_buf;
+    inner_tbd_avail = false;
+}
+
+void update_out_buf(){
+    out_buf = inner_rbd;
+    inner_rbd_avail = true;
+}
+
+</declaration>
+		<location id="id30" x="-306" y="-280">
+			<name x="-316" y="-314">Init</name>
+		</location>
+		<location id="id31" x="-102" y="-280">
+			<name x="-112" y="-314">notified</name>
+		</location>
+		<location id="id32" x="-306" y="-153">
+			<name x="-408" y="-161">handle_eth</name>
+			<committed/>
+		</location>
+		<location id="id33" x="93" y="-153">
+			<name x="110" y="-161">read_input_buffer</name>
+			<committed/>
+		</location>
+		<location id="id34" x="-102" y="0">
+			<name x="-136" y="17">send_pkt</name>
+			<committed/>
+		</location>
+		<location id="id35" x="-527" y="0">
+			<name x="-603" y="17">handle_input</name>
+			<committed/>
+		</location>
+		<init ref="id30"/>
+		<transition id="id36">
+			<source ref="id32"/>
+			<target ref="id31"/>
+			<label kind="guard" x="-561" y="-272">!inner_rbd_avail &amp;&amp;
+inner_rbd.dest != mac &amp;&amp;
+inner_rbd.type == FWD</label>
+			<label kind="synchronisation" x="-510" y="-374">inner_out!</label>
+			<label kind="assignment" x="-527" y="-399">update_out_buf()</label>
+			<nail x="-544" y="-289"/>
+			<nail x="-314" y="-425"/>
+		</transition>
+		<transition id="id37">
+			<source ref="id35"/>
+			<target ref="id34"/>
+			<label kind="assignment" x="-365" y="8">reply_data()</label>
+		</transition>
+		<transition id="id38">
+			<source ref="id32"/>
+			<target ref="id35"/>
+			<label kind="guard" x="-561" y="-127">!inner_rbd_avail &amp;&amp;
+inner_rbd.dest != mac &amp;&amp;
+inner_rbd.type == DATA</label>
+			<label kind="assignment" x="-603" y="-59">update_in_buf()</label>
+		</transition>
+		<transition id="id39">
+			<source ref="id31"/>
+			<target ref="id31"/>
+			<label kind="synchronisation" x="-119" y="-365">inner_out?</label>
+			<nail x="-68" y="-339"/>
+			<nail x="-136" y="-339"/>
+		</transition>
+		<transition id="id40">
+			<source ref="id33"/>
+			<target ref="id34"/>
+			<label kind="assignment" x="-17" y="-68">forward_pkt()</label>
+		</transition>
+		<transition id="id41">
+			<source ref="id32"/>
+			<target ref="id34"/>
+			<label kind="guard" x="-357" y="-119">!inner_rbd_avail &amp;&amp; 
+inner_rbd.dest == mac &amp;&amp;
+inner_rbd.type == IPV4</label>
+			<label kind="assignment" x="-246" y="-51">reply_ip()</label>
+		</transition>
+		<transition id="id42">
+			<source ref="id34"/>
+			<target ref="id31"/>
+			<label kind="guard" x="-102" y="-174">!inner_tbd_avail</label>
+			<label kind="synchronisation" x="-102" y="-157">inner_deliver!</label>
+			<label kind="assignment" x="-102" y="-140">update_tbd()</label>
+		</transition>
+		<transition id="id43">
+			<source ref="id31"/>
+			<target ref="id33"/>
+			<label kind="synchronisation" x="8" y="-246">inner_in?</label>
+		</transition>
+		<transition id="id44">
+			<source ref="id31"/>
+			<target ref="id32"/>
+			<label kind="synchronisation" x="-255" y="-246">inner_irq?</label>
+		</transition>
+		<transition id="id45">
+			<source ref="id30"/>
+			<target ref="id31"/>
+			<label kind="assignment" x="-255" y="-305">eth_setup()</label>
+		</transition>
+	</template>
+	<system>// List one or more processes to be composed into a system.
+// system OuterEther, ExtNetwork, DataDiode;
+// system DataDiode, InnerEther, IntNetwork;
+
+system DataDiode, InnerEther, IntNetwork, OuterEther, ExtNetwork;</system>
+	<queries>
+		<query>
+			<formula>E&lt;&gt;ExtNetwork.observer.src == InnerEther.mac</formula>
+			<comment/>
+			<result outcome="failure" type="quality" timestamp="2025-09-17 14:59:24 +1000">
+			</result>
+		</query>
+	</queries>
+</nta>
