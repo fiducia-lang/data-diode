@@ -28,10 +28,11 @@
 %\tableofcontents
 %\newpage
 \section{Abstract System}
+The following definitions are based on the original SDF formalism \cite{weibel24} with slight modification for clarity and an extenstion with sensitivity levels.
+The purpose is to implement information flow control, proposed in \cite{Runge23} for systems built on seL4 where non-interference is guaranteed.
+
 \subsection{Basic Definitions}
-
 \paragraph{Page size} $k$: $k \in \mathbb{N}^+$ (i.e. $k$ is a natural number $> 0$); 
-
 assume $k$ fixed for the purpose of the definitions below.
 
 \paragraph{Valid protection domain identifier} $v$: $v \in \{0, \ldots, 62\}$;\footnote{In actual implementations, one bit (the 64th element) of this bit-vector is used for separate information, namely whether a notification or a PPC has occurred.}
@@ -111,7 +112,7 @@ $\mathcal{PD}$ denotes the set thereof.
 It comprises the following data:
 \begin{itemize}
     \item a set of identifiers of \textbf{PDs} $\mathcal{V}_a$: $\mathcal{V}_a \subseteq \mathcal{V}$
-    \item a set of identifiers of \textbf{PDs} with protected procedure call $\mathcal{V}_p$: $\mathcal{V}_p \subseteq \mathcal{V}_a$
+    \item a set of identifiers of \textbf{PDs} with protected procedure call \footnote{TODO:we need a model for this} $\mathcal{V}_p$: $\mathcal{V}_p \subseteq \mathcal{V}_a$
     \item a set of \textbf{channels} $\mathcal{CH}_a$: $\mathcal{CH}_a \subseteq \mathcal{CH}$ where $\forall ch \in \mathcal{CH}_a, ch.v \in \mathcal{V}_a$
     \item a set of \textbf{IRQ mappings} $\mathcal{IRQ}_a$: $\mathcal{IRQ}_a \subseteq \mathcal{IRQ}$ where $\forall irq \in \mathcal{IRQ}_a, irq.e.v \in \mathcal{V}_a$
     \item a finite set of \textbf{mapped memory ranges} $\mathcal{X}_a$: $\mathcal{X}_a \subseteq \mathcal{X}$ where $\forall x \in \mathcal{X}_a, x.v \in \mathcal{V}_a$
@@ -133,7 +134,28 @@ The abstract system must satisfy the following properties:
 
 \section{Operations}
 
+\subsection{Mapped Memory Range Operations}
+See Properties (v) above, in details: \footnote{TODO: will the permission $w$ affect the sensitivity? e.g., in case (i), low m in high PD is not allowed to execute?}
+\begin{itemize}
+    \item{(i)} Map to \textbf{Low} memory region to in \textbf{High} PD is \textbf{allowed};
+    \item{(ii)} Map to \textbf{High} memory region to in \textbf{High} PD is \textbf{allowed};
+    \item{(iii)} Map to \textbf{Low} memory region to in \textbf{Low} PD is \textbf{allowed};
+    \item{(iv)} Map to \textbf{High} memory region to in \textbf{Low} PD is \textbf{not allowed};
+\end{itemize}   
+\subsubsection{memory copy}
+Copy data from high sensitivity memory region to low sensitivity memory region is not allowed.
+
+\textbf{tricky}: If data is copied from low sensitivity memory region to high sensitivity memory region,  the sensitivity of the data elevates to high. This could be problematic which turns public information to secret, it could be used by attackers to tamper the system, for example, if the high memory region is executable and the low data is harmful code.
+
+\textbf{Question}: Will it be possible to corrupt the high PD's memory? (e.g., memory dump? overflow? side channel?)
+\subsubsection{assignment}
+In an assignment operation, the assgnee inherits the sensitivity of the assigner. Assignment are cases where a program variable (not mapped memories) are assigned from mapped memories or another variable.
+\subsubsection{protected procedure call}
+\paragraph{Option 1}: We can have strict rules such as a PD with high sensitivity is not allowed to call a PD with low sensitivity. This is simple and forbidds data passing from high to low. However, it might be too restictive.
+\paragraph{Option 2}: Allow PDs with different sensitivity to call each other, but the data messaged passed can not have a sensitivity (if data message can be sourced to memory region) higher than the callee PD. This is more flexible but requires more complex analysis.
+\subsubsection{function call}
+Where functin arguments can pass data from sensitive memory regions, similar rules to assignments.
 \bibliographystyle{plain}
-\bibliography{references}
+\bibliography{reference}
 
 \end{document}
