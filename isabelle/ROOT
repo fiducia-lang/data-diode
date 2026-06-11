@@ -1,0 +1,8 @@
+session DataDiode = HOL +
+  description "
+    An Isabelle/HOL model and proof of the data-diode application,
+    as a comparison with the UPPAAL model (issue #13).
+  "
+  options [document = false]
+  theories
+    DataDiode
