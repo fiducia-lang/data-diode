@@ -433,8 +433,8 @@ function) or deadlock-freedom, but it means system-wide eventual delivery
 becomes a *rate* condition — the diode's per-period budget must drain at least
 the worst-case fill. That is a property of the scheduler, not of `ddiode.c`,
 and is **not** modelled here; it surfaces as the fairness hypothesis of
-`bounded_rounds` (and of Part V's `leadsTo`). See "Boundary of the
-formalisation" below.
+`bounded_rounds` (and of Part V's `leadsTo`). See challenge C2 under
+"Challenges, critiques, and responses" below.
 
 ---
 
@@ -465,47 +465,107 @@ now a *visible hypothesis* rather than a caveat. The library buys the language
 (◇, □) and the fairness plumbing; it does not remove the obligation that the
 scheduler let the diode outpace the producer.
 
-# Boundary of the formalisation
+# Challenges, critiques, and responses
 
 A recurring theme across Parts I–V: **what is grounded in the C + SDF, and
 what comes from outside them.** The models verify `ddiode.c` and the SDF, but
-several load-bearing facts live *below the surface text* and are necessarily
-assumed or modelled separately. Consolidated:
+several load-bearing facts live *below the surface text*. Each challenge below
+is paired with our response: ✅ addressed (with a pointer to the proof), 🟡
+partial, or ⬜ open.
 
-1. **Preemption / scheduling is not in the C or the SDF surface.** Whether a
-   handler runs to completion or is preempted on budget exhaustion is MCS
-   scheduler behaviour. We either model the scheduler (budgets, periods,
-   arrival rate — Part IV's open extension) or assume run-to-completion per
-   slice. Either way it is an *added* model, not read off `ddiode.c`.
-2. **The SDF relies on parser defaults.** `ddiode` has no `budget`/`period`
-   in `datadiode.system`; the Microkit tool supplies defaults. So even the
-   "surface" SDF underdetermines the system — schedulability reasoning needs
-   values the source text does not show.
-3. **Code-to-model correspondence is manual and unverified.** `dd_loop` and
-   the `step` relation are a hand-translation of `ddiode.c`; no mechanical
-   link (C semantics / AutoCorres) ties them to the compiled binary. A
-   mis-transcription would make the proofs about a different program.
-4. **Hardware/DMA is outside the MMU+capability story** (Part III): device
-   DMA is constrained only by an SMMU, which the SDF does not configure.
-5. **Capability enforcement, memory safety, sequential consistency,
-   zero-initialised memory, notification semantics** are trusted seL4/Microkit
-   properties (assumptions 1–8 above), not re-derived.
+### C1 — Code-to-model correspondence ⬜ open
+`dd_loop` and the `step` relation are a *manual* hand-translation of
+`ddiode.c`; nothing mechanically links them to the compiled binary, so a
+mis-transcription would make the proofs about a different program.
+**Response:** open. Would need a verified C front-end (e.g. AutoCorres /
+Sel4's C-to-HOL parser). This is the one part that must be redone and
+re-audited per application — see *Reusability* below.
 
-So the boundary is: *the C control/data flow and the SDF access-control
-matrix are in scope; the scheduler, the toolchain defaults, the
-compilation step, and the hardware/DMA fabric are not.* The findings all sit
-inside this boundary, so they hold; the boundary marks what the proofs cannot
-have caught.
+### C2 — Scheduling, preemption, budget 🟡 partial
+Whether a handler runs to completion or is preempted on budget exhaustion is
+MCS scheduler behaviour, not in the C or SDF surface. On preemption the
+producer (priority 99) can refill while `ddiode` (priority 100) is descheduled.
+**Response:** *safety* is robust — Parts I–III quantify over arbitrary
+interleavings, and the `fuel` parameter models partial/preempted runs.
+*Liveness* bottoms out in a scheduler **rate** condition (per-period budget ≥
+worst-case fill), which is not `ddiode.c`'s property; it surfaces as the
+fairness hypothesis of `bounded_rounds` (Part IV) and `diode_drains` (Part V).
+A scheduler/budget model is the open extension (Part IV's "task 1").
 
-**Reusability.** Yes — each application needs its own models, but not from
-zero. The *reusable* parts are the method and the scaffolding: the inductive
-trace style (Part I), the untrusted-driver / SDF-mapping adversary pattern
-(Part II), the IOMMU-conditional confidentiality template (Part III), and the
-UNITY progress template (Part V) all transfer to any Microkit information-flow
-component — only the per-application transition relation (the C control flow)
-and the SDF mapping table change. The *non-reusable* part is exactly item 3:
-the manual code-to-model transcription must be redone and re-audited for each
-new component. A verified C front-end would amortise that across applications;
+### C3 — SDF parser defaults ⬜ open
+`ddiode` has no `budget`/`period` in `datadiode.system`; the Microkit tool
+supplies defaults, so even the "surface" SDF underdetermines the system.
+**Response:** documented, not resolved — schedulability reasoning (C2) needs
+values the source text does not show; they would have to be pinned explicitly.
+
+### C4 — Hardware / device DMA ✅ addressed
+Device DMA bypasses the MMU and the capability system; it is constrained only
+by an IOMMU/SMMU, which this SDF does not configure.
+**Response:** [`DataDiodeDMA.thy`](DataDiodeDMA.thy) (Part III) proves
+confidentiality holds **iff** DMA is confined, and exhibits the exfiltration
+run when it is not. The dependency is now a checked theorem, not a caveat.
+
+### C5 — Liveness checking ✅ addressed
+The first five-sixths of the development is *safety*; liveness needs temporal
+operators that plain HOL lacks.
+**Response:** [`unity/DataDiodeUNITY.thy`](unity/DataDiodeUNITY.thy) (Part V)
+uses the `HOL-UNITY` library — `leadsTo` (LTL ◇, "eventually") and `Always`
+(LTL □, "invariant") — to prove the backlog is eventually drained
+(`diode_drains`) and always bounded (`diode_bounded`), with UNITY's weak
+fairness doing the work. The bespoke version is [`DataDiodeLive.thy`](DataDiodeLive.thy)
+(Part IV). So liveness *is* checkable here, via a mature LTL-style temporal
+library.
+
+### C6 — Timed behaviour ⬜ open
+UPPAAL reasons over *clocks* and TCTL; our models are **untimed** — we
+abstracted away the GPT and all timing (assumption #4). So we cannot currently
+state or check real-time properties (e.g. bounded forwarding latency).
+**Response:** open, and there is *no ready-to-use clock/TCTL support in this
+Isabelle install* — nothing timed ships in the distribution. The AFP has
+Wimmer's `Timed_Automata` and the verified executable model checker `Munta`
+(zone/DBM clock abstraction, reachability and some liveness), and `MITL` for
+timed temporal logic — but they are not installed here, and even there full
+**TCTL** with a push-button tactic comparable to UPPAAL is not turnkey.
+Closing this would mean integrating the AFP timed-automata stack or building a
+clock model — a substantial undertaking, and the cleanest place where UPPAAL
+remains complementary rather than subsumed.
+
+### C7 — Concurrency 🟡 partial
+The system is modelled as **atomic interleaved steps** (the `step`/`run`
+relation; same style as UNITY in Part V). This is a genuine concurrency model
+— arbitrary interleaving of the diode, the drivers, and the networks — but a
+*coarse* one: transitions are atomic, so it does not capture data races
+*within* a handler or true sub-instruction interleaving (assumption #4), and
+the platform is single-core (no genuine parallelism).
+**Response:** adequate for the safety / information-flow results, which only
+need interleaving, not atomicity-breaking. For finer-grained or compositional
+concurrency the distribution already has the tools — `HOL-UNITY` (interleaving
++ fairness, used in Part V) and `HOL-Hoare_Parallel` (Owicki–Gries and
+rely–guarantee) — and the AFP adds CSP and concurrent separation logics. We
+have not needed them; sub-step/multicore concurrency is an open extension if
+the threat model demands it.
+
+### C8 — Trusted seL4/Microkit base ⬜ assumed
+Capability enforcement, kernel memory safety, sequential consistency,
+zero-initialised memory and notification semantics (assumptions 1–8 above).
+**Response:** trusted dependency — discharged by the seL4 proofs, not
+re-derived here.
+
+So the boundary is: *the C control/data flow and the SDF access-control matrix
+are in scope (C4, C5 addressed); the scheduler, toolchain defaults, the
+compilation step, timing, and fine-grained/parallel concurrency are not
+(C1–C3, C6, C7).* The findings all sit inside this boundary, so they hold; the
+boundary marks what the proofs cannot have caught.
+
+**Reusability.** Each application needs its own models, but not from zero. The
+*reusable* parts are the method and scaffolding: the inductive-trace style
+(Part I), the untrusted-driver / SDF-mapping adversary pattern (Part II), the
+IOMMU-conditional confidentiality template (Part III), and the UNITY progress
+template (Part V) all transfer to any Microkit information-flow component —
+only the per-application transition relation (the C control flow) and the SDF
+mapping table change. The *non-reusable* part is exactly **C1**: the manual
+code-to-model transcription must be redone and re-audited for each new
+component. A verified C front-end would amortise that across applications;
 without one, the transcription cost recurs every time.
 
 ## Comparison of the Isabelle models
