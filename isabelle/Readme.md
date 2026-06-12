@@ -473,13 +473,27 @@ several load-bearing facts live *below the surface text*. Each challenge below
 is paired with our response: ✅ addressed (with a pointer to the proof), 🟡
 partial, or ⬜ open.
 
-### C1 — Code-to-model correspondence ⬜ open
+### C1 — Code-to-model correspondence 🟡 partial (tried)
 `dd_loop` and the `step` relation are a *manual* hand-translation of
 `ddiode.c`; nothing mechanically links them to the compiled binary, so a
 mis-transcription would make the proofs about a different program.
-**Response:** open. Would need a verified C front-end (e.g. AutoCorres /
-Sel4's C-to-HOL parser). This is the one part that must be redone and
-re-audited per application — see *Reusability* below.
+**Response:** the closing tooling exists, is from the same lineage as the
+kernel we already trust, and **we ran it** — see [`cparser/`](cparser/). The
+seL4/Trustworthy-Systems **C-to-Isabelle parser** turned the drain loop into a
+deeply-embedded *Simpl* program (`diode_drain_body_def`) and *automatically*
+derived a frame spec (`diode_drain_modifies`: modifies only the two buffers and
+two indices) plus `Guard ArrayBounds` memory-safety side-conditions on every
+array access — the full model is in [`cparser/generated-model.txt`](cparser/generated-model.txt),
+and Finding 3 (skip-without-clear) survives the translation verbatim. The
+next step, not done, is **AutoCorres** (Simpl → monadic HOL with a
+machine-checked refinement), then proving `dd_loop` refines the result.
+Confirmed limits: (a) **version pinning** — running l4v's parser against our
+Isabelle2025 needed MLton plus two `$L4V_ARCH`-expansion patches; (b) **C
+subset** — the buffers had to be rendered as arrays (no int-to-pointer
+casts), and `eth.c` (inline asm / volatile MMIO) is out of scope (untrusted
+anyway). So C1 *shrinks* to trusting the parser + its C-subset semantics + the
+SDF mapping, with a parser-friendly rendering redone per component — see
+*Reusability* below.
 
 ### C2 — Scheduling, preemption, budget 🟡 partial
 Whether a handler runs to completion or is preempted on budget exhaustion is
