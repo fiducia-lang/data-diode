@@ -163,154 +163,169 @@ to be: hand-built, over an explicit adversary and an explicit trusted base.
 
 ## The Duet approach: theorem proving × model checking
 
-> **Design note.** This section is forward-looking — it assesses Fiducia's
-> intended *Duet* method, not completed work in this repo, and is written from
-> a description of CoreFi (not its paper). Where it says "we already did X" it
-> refers to the existing Isabelle theories, which turn out to prefigure the
-> architecture.
+> Grounded in the CoreFi manuscript (`fiducia-lang/manuscripts/CoreFi`, OOPSLA '26)
+> and the Duet sketch (`fiducia-lang/Duet`, "Model Checking Meets Theorem
+> Proving", CAV '27 target — currently a design skeleton). The data-diode
+> Isabelle theories in this repo are an *independent, hand-built* instance of
+> exactly the kind of model these papers aim to produce, so they make a useful
+> concrete reference point.
 
-**The architecture.** Duet splits verification across two layers:
+### The architecture, as the sources actually define it
 
-- a **communication layer** (CoreFi), expressed as a state machine / LTS, where
-  the protocol — who may send what to whom, in what order — lives. This layer
-  is the natural target for **model checking**: it is control- and
-  communication-heavy, and the security property (the diode: nothing flows
-  inner→outer) is a property *of the protocol*, not of any one function.
-- an **implementation layer** (C), where each CoreFi *event* is realised by C
-  code. Duet wants only the *effect* of that code — a **summary** — lifted to
-  the CoreFi level, and intends to obtain that summary by **theorem proving**.
+**CoreFi** is a CSP-inspired *middle-layer orchestration language* for seL4
+MicroKit. A *system program* declares memory regions, protection domains, and
+**bounded SPSC channels** (asynchronous = bounded FIFO, drop-on-full /
+block-on-empty; or synchronous rendezvous, priority-ordered so cycles — hence
+deadlocks — are ruled out by construction). A per-PD *process program*
+orchestrates the control flow in CSP style (event prefix, guards, external
+choice, recursion; internal choice deliberately omitted to stay deterministic).
+The leaves are **computation events** — named blocks of assignments and
+**external C calls via FFI** (e.g. `send_frame()@./eth.c`) — and **channel
+events** `c?x` / `c!e`. The operational semantics builds a per-PD **local LTS
+(`llts`)**, lifts it to an **abstracted LTS (`alts`)** that *hides the
+unobservable local computation*, keeping only communication events and the
+guards that influence global choices, and composes the `alts`s by interleaving
+into a **global LTS (`glts`)** — "which then fits well as a model checking
+problem." Well-typedness gives deadlock-freedom and determinism (mechanised in
+**Lean 4**), and a well-typed program can be rewritten into a choreography.
 
-So: prove sequential C effects up, model-check the communication across them.
-This is exactly the division of labour the rest of this document keeps
-circling: model checking is automatic but wants finite control; theorem
-proving handles unbounded sequential data but is manual. Duet puts each engine
-where it is strong.
+So CoreFi *is* the model-extraction front-end: it lifts the communication out
+of the C while leaving the computation in place, and emits a composable LTS.
+The diode is its running example, and our `DataDiodeImpl` `step`/`run` relation
+is essentially a hand-written `glts` for it (events with abstract effects;
+`DiodeRun`'s effect `dd_loop` is the summary of the `dd` PD's loop).
 
-This repo already contains both halves in embryo: `DataDiodeImpl`'s `step`/`run`
-relation *is* a CoreFi-style LTS (events `OuterAct`, `DiodeRun`, … with abstract
-effects), and `DiodeRun`'s effect `dd_loop` *is* a hand-written summary of
-`ddiode.c` — now derivable via AutoCorres (previous section). The differences
-from Duet proper: we *proved* over the LTS rather than model-checking it, and
-the summary↔LTS link is asserted by hand rather than discharged as a refinement.
+**Duet** ("model checking meets theorem proving") is the verification method on
+top: *automatically extract* the model (via CoreFi), **model-check** it to
+synthesise candidate invariants (provenance-style, à la Basilisk, or IC3/PDR),
+then **discharge the residual obligations in a theorem prover** — the ones the
+model checker cannot, namely infinite-state and **resource-ownership**
+invariants (its motivating target is the sDDF zero-copy *buffer-ownership*
+invariant: every DMA buffer is held by exactly one component at all times — a
+separation-logic / capability property, not a provenance one). TP plays *two*
+roles, matching the two framings in play: (a) **summarising** each computation
+event's effect up to the CoreFi level (your framing), and (b) **closing**
+invariant obligations the MC leaves open (the Duet paper's framing).
 
 ### Q1 — Is it reasonable? Is the summarisation doable? Who else does this?
 
-**Reasonable: yes, and it is the textbook factoring.** Soundness rests on one
-condition: the CoreFi event-effect must be a *sound abstraction* of the C — the
-C event **refines** (simulates) its summary. If that refinement is proved, then
-every property model-checked on the CoreFi LTS transfers to the implementation.
-For safety/secrecy an over-approximating summary suffices; the summary must also
-state a **frame** (what the C does *not* touch) — exactly the `modifies` spec
-AutoCorres derives automatically.
+**Reasonable, yes.** The soundness hinge is unchanged: a computation event's
+CoreFi-level *effect* must be a sound abstraction of the C — the C **refines**
+the summary — and the summary must carry a **frame** (what the C does *not*
+touch), exactly the `modifies` clause AutoCorres derives. Given that, invariants
+established on the `glts` transfer to the implementation. CoreFi's `alts` step
+(hiding local computation, keeping communication + impactful guards) is the
+*place* the summary plugs in: theorem proving needs only to establish how each C
+event sets the choice-relevant guards (the diode's `rx`, `wrap`, `err`, `pass`)
+and what it does to buffer state — not full functional correctness.
 
-**Summarisation by theorem proving: yes, doable** — a "summary" is a proven
-contract / monadic abstraction of the event. AutoCorres already produces a
-monadic model plus `modifies`; proving it refines a CoreFi event-effect is a
-standard refinement obligation. We hand-built exactly such summaries in
-`DataDiodeImpl`; the open step is to *derive* them and *prove* the refinement
-rather than assert it.
+**Doable by proof: yes** — that is exactly the AutoCorres summary + `modifies`
+we demonstrated in `isabelle/cparser/` (the previous section), and the diode's
+hand-written `dd_loop` is such a summary already; the open step is to *derive*
+it and *prove* the refinement instead of asserting it.
 
-**Prior art (closest first):**
+**Prior art — read directly off Duet's own reading list, closest first:**
 
-- **CSP ∥ B** (Schneider & Treharne) — the classic analog: **CSP** controls
-  communication/ordering and is **model-checked** (FDR); **B** machines model
-  the data operations and are **proved**. This is Duet's shape almost exactly:
-  CoreFi ≈ CSP (model-checked LTS), C-summary ≈ B operation (proved). *Circus*
-  (Z + CSP) and **Event-B + ProB** (refinement POs discharged by proof, the
-  machine model-checked/animated by ProB) are close cousins.
-- **Igloo** (Sprenger, Basin et al., OOPSLA'20) — *soundly links* trace/refinement
-  reasoning about a distributed protocol to **separation-logic** verification of
-  the code that implements its I/O events. The protocol↔code interface is the
-  event/I/O trace — precisely Duet's summary boundary, with the soundness link
-  made rigorous. The most modern, on-point reference.
-- **IronFleet** (MSR, SOSP'15) and **Verdi** — two-layer distributed-system
-  verification: TLA-style state-machine **refinement** for the protocol over
-  Hoare/Dafny (resp. Coq) code. Same two layers, but the protocol layer is
-  *proved* by refinement rather than model-checked — i.e. Duet without the MC
-  engine.
-- **TLA+ (TLC + TLAPS)** — one spec, both engines: model-check with TLC, prove
-  with TLAPS. Shows the two-engine idea but does not bridge to C.
-- **Predicate-abstraction software model checkers** (SLAM/BLAST/CPAchecker,
-  CEGAR) — automatically abstract C to a finite model and check it. Relevant as
-  "automatic C→finite-model," but property-driven and aimed at sequential
-  assertions, not a hand-designed communication LTS with proven summaries.
+- **CSP ∥ B** (Schneider & Treharne) — the classic shape Duet generalises:
+  CSP controls communication and is **model-checked** (FDR); B machines model
+  data operations and are **proved**. CoreFi *is* CSP-with-bounded-buffers, so
+  this is the nearest paradigm; Duet adds automatic extraction and an ownership
+  property class.
+- **Igloo / SCIgloo** (Sprenger, Basin; Arquint et al., CCS '25) — the closest
+  modern system: an Isabelle/HOL protocol LTS, refined down to a separation-
+  logic **IOSpec** that a code verifier (Gobra) checks the implementation
+  against, so protocol invariants *lift* to the code for free. This is "MC-meets-
+  TP via refinement" at production scale — **but the LTS is hand-crafted
+  top-down from protocol docs.** Duet's bet is to *extract* the equivalent model
+  bottom-up from the seL4 implementation instead.
+- **Basilisk / Kondo** (OSDI '25/'24) — automatic synthesis of inductive
+  *provenance* invariants for async state machines in Dafny. Duet plans to reuse
+  this for its model-checking phase — **but Basilisk needs a hand-written Dafny
+  spec (no extraction), stays in SMT (no TP backend), and provenance invariants
+  do not capture ownership.**
+- **hax / Bertie** (CCS '25) — automatic model *extraction* from Rust to
+  multiple provers — **but requires the whole implementation (computation
+  included) rewritten in a pure-functional subset.** Duet's lighter contract:
+  only the *communication* must be lifted into CoreFi; the computation C is left
+  untouched.
 
-So Duet is well-grounded; its distinctive bet is using a *separate* model
-checker for the CoreFi layer (à la CSP∥B/Igloo) while sourcing the C summaries
-from a verified front-end (CParser/AutoCorres). The novelty is the *combination
-and the seL4/Microkit setting*, not the paradigm.
+So Duet's novelty is not the TP×MC combination (CSP∥B, Igloo have it) nor
+invariant synthesis (Basilisk) nor extraction (hax) individually — it is
+**extraction from *unmodified* systems C with only the communication lifted,
+plus an ownership/provenance split across TP and MC**, in the seL4/MicroKit
+setting. The summarisation-via-proof is well-precedented; it is the Igloo
+IOSpec↔code link, run bottom-up.
 
 ### Q2 — Unbounded messages, and the inductive approach (arXiv:2105.06319)
 
-**The problem.** A finite-state model checker needs the CoreFi state to be
-finite, but the channels carry *unboundedly many messages over time* and the
-message space can be unbounded. Per-buffer the ring is finite (1024 slots), but
-the *stream* across a run is not, and that is where the secrecy property lives
-("over the whole run, no inner-sourced message ever reaches the outer wire").
+First, a correction the sources force: **CoreFi channels are bounded** (SPSC
+FIFO, drop-on-full). So "infinite messages" is *not* unbounded buffer capacity;
+it is (i) an unbounded/large **message-value domain** and (ii) **unbounded
+runs**. These need different treatment:
+
+- **Unbounded runs over finite state need no induction** — a model checker
+  already explores the finite `glts` (its cycles *are* the unbounded runs). The
+  inductive approach earns its keep only when the **state itself is infinite**,
+  i.e. the message-value domain is unbounded (payloads, sequence numbers,
+  unboundedly many distinct messages).
 
 **What Paulson's inductive approach does.** It models a protocol as an
-**inductively defined set of traces** (lists of events), one rule per agent
-action plus a "spy" that can derive/forge anything from what it has seen.
-Security properties are proved by **rule induction over the trace set** —
-establishing an invariant for *all* traces of *arbitrary* length. There is no
-state enumeration and hence **no state explosion**: unbounded sessions,
-unboundedly nested messages, and an ever-growing attacker knowledge are all
-handled by induction rather than by bounding. It runs in a theorem prover
-(Isabelle), and is mature (decades, many protocols).
+*inductively defined set of traces*, one rule per action plus a Dolev-Yao
+"spy", and proves invariants by **rule induction over traces of arbitrary
+length** — unbounded sessions, unboundedly nested messages, ever-growing
+attacker knowledge, with **no state enumeration and no state explosion**. It is
+theorem proving (Isabelle), and it is *exactly what `DataDiode.thy` already
+does* for the diode: the secrecy theorem is proved by induction over unbounded
+runs.
 
-**How it applies here — and that we already did it.** `DataDiode.thy` (Part I)
-*is* the inductive trace model of the diode: events = inject/handle/deliver, the
-external network plays the spy, and the secrecy theorem
-(`uppaal_query_unsatisfiable`: no inner-sourced packet ever reaches the
-observer) is proved by induction over unbounded runs. So your collaborator's
-recommendation is not just feasible — it is realised, and it is exactly the
-right tool for "infinite messages in the buffer."
+**How it maps onto Duet, and the three routes.** The diode's security property
+is a **provenance** invariant — "no value of inner provenance ever reaches the
+outer wire" — and it is **payload-agnostic** (the diode forwards without
+inspecting). That has three sound treatments for the unbounded-value problem:
 
-**Feasibility: high** for the safety/secrecy invariants the diode needs.
-**The gap — and it is the important one:** the inductive approach is
-**theorem proving, not model checking.** If the CoreFi layer is verified
-inductively, then the "model-checking branch" of Duet is, for the unbounded-
-message dimension, *actually theorem proving*. That is sound and unbounded, but
-manual (invariant discovery + proof), and it forfeits the push-button
-automation that motivated putting CoreFi in a model checker. The honest fork
-for the CoreFi layer is therefore:
-
-| Route | Unbounded? | Automatic? | Soundness |
+| Route | Technique | Automatic? | This repo / Duet |
 |---|---|---|---|
-| **A. Finite-abstract + model-check** (bound buffers/messages) | no (bounded) | yes | only up to the bound — bug-finding, unless a cutoff/abstraction theorem is proved |
-| **B. Inductive trace proof** (Paulson) | yes | no (manual proof) | full — *this is `DataDiode.thy`* |
-| **C. Infinite-state / parameterised MC** (regular model checking, well-structured transition systems, IC3/PDR, cutoff results) | yes | semi-automatic | full, within the technique's applicability |
+| A | **data-independence** (CSP, Lazić/Roscoe): payload-agnostic ⇒ a *fixed small* data domain is sound for *all* domains ⇒ finite `glts` ⇒ model-check | yes (FDR) | the CSP-native fit for CoreFi |
+| B | **manual inductive proof** (Paulson) | no (manual) | **= `DataDiode.thy`** |
+| C | **automatic inductive invariant synthesis** (Basilisk: provenance invariants) | yes-ish (hints) | Duet's planned MC phase |
 
-A pragmatic Duet could use **A for fast bug-finding and confidence** during
-design and **B for the actual unbounded guarantee** — model-check a bounded
-instance, then discharge the unbounded invariant inductively. Route C is the
-research-y middle path if full automation over unbounded buffers is wanted.
+So your collaborator's recommendation is well-founded — and route C (Basilisk)
+is precisely the *automated* form of route B (Paulson): both prove inductive
+invariants of the protocol; Paulson by hand in a prover, Basilisk by synthesis
+in Dafny. **Feasibility is high** for the diode's provenance/secrecy invariant
+(we did it by hand; Basilisk would likely synthesise it). **The real gap is the
+other property class:** the sDDF *buffer-ownership* invariant Duet targets is
+**not** provenance and **not** payload-agnostic — it is exclusive resource
+ownership, which neither data-independence nor provenance-synthesis captures.
+That is the residual the model checker hands to the **theorem prover**
+(separation logic / capabilities), and it is the whole reason Duet needs the TP
+side rather than model checking alone.
 
 ### Q3 — UPPAAL's symbolic extension vs. the inductive approach
 
-UPPAAL *is* already symbolic — but over the wrong dimension for this problem.
-Its **zones / DBMs** symbolically represent the dense, infinite space of
-real-valued **clocks**, collapsing it to a finite symbolic zone graph. That is
-abstraction of **continuous time**. UPPAAL's *data* is bounded integers and its
-channels are synchronisations, not unbounded queues — so UPPAAL's symbolic
-machinery does **not** address unbounded *messages/buffers* at all; to model-
-check the diode in UPPAAL you would still bound the message stream.
+UPPAAL is symbolic, but over the wrong dimension. Its **zones / DBMs** finitely
+represent the infinite space of real-valued **clocks** — an abstraction of
+**dense time**. CoreFi's channels carry *data*, not clocks, and the diode has
+no timing requirement, so zone-symbolic UPPAAL contributes nothing to the
+"infinite messages" problem; you would still have to bound the message domain.
 
-The inductive approach abstracts a **different infinity**: unbounded **discrete
-data / sessions / runs**, via induction rather than zones. So the two are
-**complementary, not competing**:
+The right comparison is by *which infinity each technique abstracts* — and,
+because CoreFi is CSP-based, the data axis has a *native* symbolic technique
+that is a far better fit than timed zones:
 
-| | abstracts… | how | our problem |
-|---|---|---|---|
-| UPPAAL symbolic (zones/DBM) | dense **time** | finite zone graph | only relevant if we add real-time properties (C6) |
-| Inductive (Paulson) | unbounded **data/messages/runs** | rule induction over traces | the right tool for "infinite messages" |
+| Infinity | Symbolic / abstract treatment | Tool |
+|---|---|---|
+| dense **time** | zones / DBMs | UPPAAL; verified Munta/`Timed_Automata` |
+| unbounded **message values** | **CSP data-independence** (Lazić/Roscoe); data abstraction | FDR |
+| unbounded **runs / sessions / provenance** | rule **induction** (Paulson); provenance-invariant **synthesis** (Basilisk) | Isabelle; Basilisk |
 
-For *unbounded messages*, UPPAAL-symbolic gives nothing the inductive approach
-needs; the genuine automatic alternatives are **infinite-state / parameterised
-model checking** (Route C above), not timed-automata zones. Conversely, if we
-took on timing (bounded forwarding latency, the C2 schedulability bound), the
-*time* dimension is exactly what zones — UPPAAL, or the verified Munta/`Timed_
-Automata` of the previous comparison — handle, and the inductive approach does
-not. A fully ambitious Duet would compose **inductive trace reasoning for the
-data/communication invariant** with **zone-based reasoning for the timing
-bound**, over the same CoreFi LTS.
+For the diode's unbounded *messages*, CSP data-independence and inductive /
+provenance reasoning are the relevant tools; UPPAAL's zone machinery is for a
+dimension the diode does not have. Conversely, if Duet ever takes on **timing**
+(bounded forwarding latency, the C2 schedulability bound), the time axis is
+exactly where zones — UPPAAL, or the verified Munta of the previous comparison —
+apply and induction does not. A maximally ambitious Duet would compose all
+three: data-independence/induction for the data-and-provenance invariant,
+separation-logic theorem proving for the ownership invariant, and (only if
+timing matters) zone-based reasoning for the latency bound — over one extracted
+CoreFi `glts`.
