@@ -1,6 +1,6 @@
 # Isabelle/HOL Models of the Data Diode
 
-Two Isabelle/HOL formalisations of the data diode application (issue #13):
+Four Isabelle/HOL theories about the data diode application (issue #13):
 
 1. [`DataDiode.thy`](DataDiode.thy) — an **abstract model**, built as a
    comparison with the UPPAAL timed-automata model in
@@ -19,6 +19,11 @@ Two Isabelle/HOL formalisations of the data diode application (issue #13):
    IOMMU/SMMU — and exhibits a concrete exfiltration run when it is not.
    This system's SDF configures **no** SMMU, so the gap is real (see the
    "rogue-DMA gap" section below).
+4. [`DataDiodeLive.thy`](DataDiodeLive.thy) — **termination, deadlock-freedom
+   and liveness** for the `ddiode.c` drain loop (Part IV below). All prior
+   theories are *safety*; this one proves the drain loop always halts, the
+   handler runs to completion, the system never wedges, and — under fair
+   scheduling — the backlog is eventually cleared.
 
 Both theories are in one session. Check them with
 
@@ -40,7 +45,8 @@ seconds. On macOS the binary lives at
 | `DataDiode.thy` | 478 | abstract model + proofs (Part I) |
 | `DataDiodeImpl.thy` | 891 | implementation model + proofs (Part II) |
 | `DataDiodeDMA.thy` | 267 | device-DMA model + proofs (Part III) |
-| **Total proof (`.thy`)** | **1,636** | ~20% of which is blank lines and `text`/`section` documentation |
+| `DataDiodeLive.thy` | 307 | termination / deadlock / liveness (Part IV) |
+| **Total proof (`.thy`)** | **1,943** | ~20% of which is blank lines and `text`/`section` documentation |
 
 **Source covered.** The proofs model `ddiode.c` (141 lines — the
 `OUTER_OUTPUT_CH` drain loop, ~35 lines, plus init/notified scaffolding and
@@ -51,7 +57,7 @@ and the DMA programming, but is **not** modelled — it is the untrusted
 adversary.
 
 **Verification cost.** Proof *checking* is exact and fast: `isabelle build`
-completes in **~2 seconds** (≈6 s CPU) for all three theories. Construction
+completes in **~2 seconds** (≈6 s CPU) for all four theories. Construction
 was a handful of build-iterate cycles per theory; the slow (~3 min) failed
 builds in the history were an Isabelle/ML stack overflow elaborating one
 proof (the witness run in `finding2_backpressure_channel`), not slow
@@ -91,9 +97,14 @@ what they found.
    modelled as plain state with no concurrent re-entry — sound because
    Microkit PDs are single-threaded handlers, but an assumption about the
    execution model.
-6. **Loop termination is sidestepped** via `fuel` rather than proved; against
-   an adversary that refills the buffer forever the real loop need not
-   terminate. A modelling choice, harmless for the safety theorems.
+6. **Loop termination** — *now proved, not assumed* (Part IV). Earlier the
+   drain loop carried a `fuel` parameter, leaving termination open. Under
+   Microkit's run-to-completion semantics the producer cannot refill the ring
+   *during* an activation, so the loop halts in ≤ `BUFFER_MAX` iterations;
+   `DataDiodeLive.dd_loop_halts` proves the `fuel` is irrelevant beyond the
+   backlog size. The earlier worry ("an adversary refills forever") does not
+   apply to a single activation — only to infinitely many activations across
+   scheduler time, which is benign.
 7. **Data abstraction.** Payloads are `nat ⇒ nat` byte functions and lengths
    are `nat`; the 16-bit width of `data_length`/`flags`, integer overflow,
    and `mycpy` correctness are not modelled (`mycpy` assumed to copy exactly
@@ -363,6 +374,46 @@ The model is deliberately minimal — it captures only the DMA read/transmit
 path, because that is the whole question. It says nothing about *timing* or
 other side channels, which remain out of scope (as does the abstraction of
 physical memory as a flat address space with disjoint regions).
+
+---
+
+# Part IV: termination, deadlock-freedom and liveness
+
+Parts I–III prove **safety** properties (nothing bad happens). They say
+nothing about **progress** (something good eventually happens). Liveness is
+genuinely harder — it quantifies over infinite executions and usually needs
+fairness assumptions and a well-founded ranking argument; plain HOL has no
+temporal operators, so all the machinery is explicit.
+
+[`DataDiodeLive.thy`](DataDiodeLive.thy) does the finitary core of it directly
+on the `ddiode.c` drain loop, exploiting the key fact about Microkit:
+**handlers are run-to-completion**, so while `ddiode` is draining
+`outer_output`, the producer `eth_outer` cannot refill it (single core, no
+preemption by another PD). The receive ring is therefore finite and not
+refilled *during* an activation, and each productive iteration clears exactly
+one source slot. The measure is `occ s` = the number of occupied source slots
+(≤ `BUFFER_MAX`).
+
+| Theorem | What it says |
+|---|---|
+| `dd_loop_halts` | The drain loop reaches a fixed point after ≤ `occ s` iterations; more scheduler-granted fuel changes nothing. **The C `for(;;)` loop always terminates.** |
+| `diode_handler_terminates` | Hence a diode activation runs to completion: for any fuel `f ≥ occ`, it yields the same terminal state. The handler neither blocks nor diverges. |
+| `no_global_deadlock` | Every reachable state has an enabled transition — no protection-domain handler ever blocks mid-execution, so the system never wedges (no circular wait). |
+| `productive_progress` | An activation with work at the read head and room at the write head **strictly reduces** the backlog — no livelock. |
+| `bounded_rounds` | Under fair scheduling (the inner driver keeps the destination drained, so every round is productive) the backlog reaches **zero in finitely many rounds** — every packet is eventually delivered. |
+
+**Why liveness is only conditional.** `bounded_rounds` assumes each round
+strictly decreases the backlog, which `productive_progress` supplies *only
+when the destination has room*. If the destination is full, a round makes no
+progress — that is exactly the backpressure/skip path of Findings 2–3. So
+unconditional liveness is **false** for the current code, and becomes true
+only with the drop-on-full fix or a fair inner driver. The proof structure
+makes that dependency explicit rather than hiding it.
+
+This also corrects an over-abstraction in Part II: there the loop carried a
+`fuel` parameter and termination was merely assumed. It is now a theorem.
+"Non-termination" was an artifact of unbounded fuel; it never reflected the
+run-to-completion execution model.
 
 ## Comparison of the Isabelle models
 

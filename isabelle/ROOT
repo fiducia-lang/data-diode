@@ -10,3 +10,4 @@ session DataDiode = HOL +
     DataDiode
     DataDiodeImpl
     DataDiodeDMA
+    DataDiodeLive
