@@ -478,3 +478,56 @@ the inductive proof of the *property itself* (`DataDiode.thy`) stays the only
 exact option. And because UPPAAL has no built-in exact data-reducer, the
 preprocessor is something Duet would build — or borrow from mCRL2/FDR — which is
 a concrete, well-scoped next step rather than off-the-shelf today.
+
+### Closing the gap in the type system
+
+The gap above — that an exact finite quotient is *guaranteed* only for
+structured data — is not a limitation to accept; in a language you control it is
+something to **enforce in the type system**. This is the real payoff of
+designing CoreFi rather than reverse-engineering C: a typing discipline turns
+"this program *happens* to be data-independent" into "this program is
+data-independent *because it typechecks*", so the exact reduction applies to
+every well-typed program with no per-program proof.
+
+It is exactly the move CoreFi already makes — each restriction buys a guarantee
+(SPSC ⇒ race-free; priority-ordered synchronous channels ⇒ no cyclic calls;
+no internal choice ⇒ deterministic; well-typedness ⇒ deadlock-freedom +
+determinism, mechanised in Lean 4). Two further type disciplines close the
+remaining gaps:
+
+- **Data-independent / opaque payload type.** Lazić & Roscoe's data independence
+  *is* a typing condition: values of the type may only be stored, copied,
+  forwarded and (optionally) equality-tested — never inspected. It carries a
+  **threshold theorem**: a small fixed domain is exact for *all* domains.
+  Typing forwarded payloads this way makes the **exact** finite reduction
+  sound-and-complete for every well-typed program. The diode is the best case —
+  it forwards without even equality-testing payloads (threshold = one symbolic
+  value) and branches only on already-finite header fields — and such a type
+  would *reject* a diode that inspects content, which is the correct discipline
+  for a diode.
+- **Linear / capability type for buffer descriptors.** A linear (affine) type
+  enforces "each buffer is held by exactly one component at a time — no aliasing,
+  no duplication": the sDDF **buffer-ownership** invariant, by typing, the way
+  Rust's ownership gives memory safety. This converts ownership from a
+  separation-logic proof obligation (the residual otherwise handed to the
+  theorem prover) into a by-construction guarantee — the resource analogue of
+  the session-typed discipline that already gives CoreFi deadlock-freedom.
+
+**Where the trust goes.** The obligations do not vanish; they move to (i) the
+**type-soundness meta-theorem**, proved *once* and mechanised (Lean 4), and
+(ii) the typechecker — one proof covering all well-typed programs, a far better
+position than per-program proofs or trusting an unverified abstraction. The
+cost is **expressiveness**: data independence and linearity are *sufficient, not
+necessary*, so some safe-but-data-dependent or aliasing programs are rejected.
+In this domain those restrictions are mostly desirable (a diode should not
+inspect content; channel buffers should not be aliased), which is why the bet
+pays off here.
+
+**The through-line.** This is the whole strategy in one sentence: push each
+obligation to where it is cheapest and most trustworthy. **Types** close the
+structural-class gaps by construction (data independence ⇒ exact reduction;
+linearity ⇒ ownership); the **model checker** (UPPAAL, with timing) does the
+finite check; the **theorem prover** handles only what neither can — genuinely
+unbounded-arithmetic invariants, and the type-soundness meta-theorem itself.
+"A language we control" is the lever that makes the *exact* route the default
+rather than a lucky case.
