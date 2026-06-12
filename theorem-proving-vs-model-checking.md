@@ -1,8 +1,10 @@
-# Tooling and methodology around the data-diode proofs
+# Theorem proving vs. model checking for the data diode
 
 Companion to [`isabelle/Readme.md`](isabelle/Readme.md) (which documents the
 Isabelle theories themselves; section/challenge references below, e.g. C1, C2,
-C6, point there). It collects the cross-tool comparisons and assessments:
+C6, point there). It collects the cross-tool comparisons and assessments —
+deductive theorem proving (Isabelle/HOL) against model checking (UPPAAL), and
+the automated-reasoning tooling around them:
 
 1. the hand-rolled abstract Isabelle model vs. the original UPPAAL model;
 2. *verified* timed-automata tooling (AFP) vs. UPPAAL — scoping a future C6;
