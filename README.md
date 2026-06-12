@@ -5,6 +5,7 @@ A simple data diode application built on seL4 enables a unidirectional communica
 - `include` folder contains the header files for data diode application.
 - `src` folder contains the implementation of the function declaration in header files.
 - `uppaal` folder contains the model file of data diode in timed automata, executable by the tool Uppaal and the instrcutions to model check this model.
+- `isabelle` folder contains an Isabelle/HOL model of the data diode with machine-checked proofs of the secrecy and noninterference properties, as a comparison with the uppaal model.
 - The remain files includes the C files for each protection domain implementation, the system description file `datadeiode.system` and the `Makefile` to build and run the system.
 
 # Setup Development Enviroment
