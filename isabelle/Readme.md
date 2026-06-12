@@ -4,9 +4,7 @@ Five Isabelle/HOL theories about the data diode application (issue #13):
 
 1. [`DataDiode.thy`](DataDiode.thy) — an **abstract** inductive-trace model
    (Part I below). It is built mirroring the UPPAAL timed-automata model in
-   [`uppaal/DataDiode.xml`](../uppaal/DataDiode.xml); the head-to-head
-   comparison with UPPAAL lives in
-   [`../theorem-proving-vs-model-checking.md`](../theorem-proving-vs-model-checking.md);
+   [`uppaal/DataDiode.xml`](../uppaal/DataDiode.xml);
 2. [`DataDiodeImpl.thy`](DataDiodeImpl.thy) — an **implementation-level
    model** derived directly from the original code and system description:
    `ddiode.c`, `include/util.h` and the Microkit SDF `datadiode.system`,
@@ -198,9 +196,6 @@ proved here also cover the stricter UPPAAL scheduling.
    `attacker_observes_replies` exhibit concrete traces showing the diode does
    forward external packets inward and the outer driver does answer requests,
    so the secrecy theorems are not vacuous.
-
-The head-to-head comparison with the UPPAAL model has moved to
-[`../theorem-proving-vs-model-checking.md`](../theorem-proving-vs-model-checking.md).
 
 ---
 
@@ -542,8 +537,7 @@ timed temporal logic — but they are not installed here, and even there full
 **TCTL** with a push-button tactic comparable to UPPAAL is not turnkey.
 Closing this would mean integrating the AFP timed-automata stack or building a
 clock model — a substantial undertaking, and the cleanest place where UPPAAL
-remains complementary rather than subsumed. Expanded in
-[`../theorem-proving-vs-model-checking.md`](../theorem-proving-vs-model-checking.md).
+remains complementary rather than subsumed.
 
 ### C7 — Concurrency 🟡 partial
 The system is modelled as **atomic interleaved steps** (the `step`/`run`
