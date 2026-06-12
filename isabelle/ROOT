@@ -11,3 +11,13 @@ session DataDiode = HOL +
     DataDiodeImpl
     DataDiodeDMA
     DataDiodeLive
+
+session DataDiodeUNITY in "unity" = "HOL-UNITY" +
+  description "
+    The diode's progress property restated in Chandy-Misra UNITY:
+    leadsTo (eventual drainage) and Always (bounded backlog), with the
+    liveness shown conditional on bounding the producer.
+  "
+  options [document = false]
+  theories
+    DataDiodeUNITY

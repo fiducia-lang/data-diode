@@ -24,15 +24,23 @@ Four Isabelle/HOL theories about the data diode application (issue #13):
    theories are *safety*; this one proves the drain loop always halts, the
    handler runs to completion, the system never wedges, and — under fair
    scheduling — the backlog is eventually cleared.
+5. [`unity/DataDiodeUNITY.thy`](unity/DataDiodeUNITY.thy) — the same progress
+   property restated in **Chandy–Misra UNITY** (`HOL-UNITY`), using the
+   library's `leadsTo` (◇, eventually) and `Always` (□, invariant) operators
+   instead of the hand-rolled measures of Part IV (Part V below). Separate
+   session (parent `HOL-UNITY`).
 
-Both theories are in one session. Check them with
+Theories 1–4 form the `DataDiode` session (parent `HOL`, no AFP deps); the
+UNITY theory is a second session `DataDiodeUNITY` (parent `HOL-UNITY`). Check
+them with
 
 ```bash
-isabelle build -d isabelle -v DataDiode
+isabelle build -d isabelle -v DataDiode DataDiodeUNITY
 ```
 
-(Isabelle2025, plain HOL, no AFP dependencies; the session checks in a few
-seconds. On macOS the binary lives at
+(Isabelle2025. The `DataDiode` session checks in a few seconds; the first
+build of `DataDiodeUNITY` also compiles the `HOL-UNITY` image, a one-off of a
+few minutes. On macOS the binary lives at
 `/Applications/Isabelle2025.app/bin/isabelle`. To browse interactively:
 `isabelle jedit -d isabelle isabelle/DataDiode.thy`.)
 
@@ -46,7 +54,8 @@ seconds. On macOS the binary lives at
 | `DataDiodeImpl.thy` | 891 | implementation model + proofs (Part II) |
 | `DataDiodeDMA.thy` | 267 | device-DMA model + proofs (Part III) |
 | `DataDiodeLive.thy` | 307 | termination / deadlock / liveness (Part IV) |
-| **Total proof (`.thy`)** | **1,943** | ~20% of which is blank lines and `text`/`section` documentation |
+| `unity/DataDiodeUNITY.thy` | 133 | UNITY `leadsTo`/`Always` reformulation (Part V) |
+| **Total proof (`.thy`)** | **2,076** | ~20% of which is blank lines and `text`/`section` documentation |
 
 **Source covered.** The proofs model `ddiode.c` (141 lines — the
 `OUTER_OUTPUT_CH` drain loop, ~35 lines, plus init/notified scaffolding and
@@ -415,13 +424,97 @@ This also corrects an over-abstraction in Part II: there the loop carried a
 "Non-termination" was an artifact of unbounded fuel; it never reflected the
 run-to-completion execution model.
 
+**Caveat — preemption.** `dd_loop_halts` is run-to-completion *within one
+budget slice*. Under the seL4 MCS scheduler a handler can be preempted on
+budget exhaustion, during which the producer (priority 99) can refill
+`outer_output` while `ddiode` (priority 100) is descheduled. That does not
+threaten termination of a slice (`dd_loop_halts` is a fact about the loop
+function) or deadlock-freedom, but it means system-wide eventual delivery
+becomes a *rate* condition — the diode's per-period budget must drain at least
+the worst-case fill. That is a property of the scheduler, not of `ddiode.c`,
+and is **not** modelled here; it surfaces as the fairness hypothesis of
+`bounded_rounds` (and of Part V's `leadsTo`). See "Boundary of the
+formalisation" below.
+
+---
+
+# Part V: the progress property in UNITY (a mature library)
+
+[`unity/DataDiodeUNITY.thy`](unity/DataDiodeUNITY.thy) restates Part IV's
+progress result in Chandy–Misra **UNITY** (`HOL-UNITY`, Paulson), which
+provides the temporal operators Part IV hand-rolled:
+
+- `leadsTo` (written ↦) — the **eventually** operator (◇), built on UNITY's
+  weak-fairness assumption that every action runs infinitely often;
+- `Always` — the **invariant** operator (□).
+
+The system is abstracted to its backlog (a single `nat`, the `occ` measure of
+Part IV), with two actions: `drain` (the diode forwards one packet) and `fill`
+(the producer enqueues one).
+
+| Theorem | Operator | Meaning |
+|---|---|---|
+| `diode_drains` | `leadsTo` (◇) | With only the diode acting, from any state the backlog `UNIV leadsTo {0}` — eventually fully drained. Discharged by UNITY weak fairness via well-founded measure induction. |
+| `diode_bounded` | `Always` (□) | The backlog is always within its initial bound — an invariant. |
+| `env_not_stable_empty` | (counterexample) | Once `fill` is also live, `{0}` is not even `stable`: the producer's `0 → 1` step escapes it. So eventual drainage is unattainable without bounding the producer. |
+
+The third theorem is the honest punchline: in UNITY's own fairness model,
+liveness holds for the diode alone but fails the moment the producer is also
+scheduled fairly — which is exactly the scheduler/rate dependency from Part IV,
+now a *visible hypothesis* rather than a caveat. The library buys the language
+(◇, □) and the fairness plumbing; it does not remove the obligation that the
+scheduler let the diode outpace the producer.
+
+# Boundary of the formalisation
+
+A recurring theme across Parts I–V: **what is grounded in the C + SDF, and
+what comes from outside them.** The models verify `ddiode.c` and the SDF, but
+several load-bearing facts live *below the surface text* and are necessarily
+assumed or modelled separately. Consolidated:
+
+1. **Preemption / scheduling is not in the C or the SDF surface.** Whether a
+   handler runs to completion or is preempted on budget exhaustion is MCS
+   scheduler behaviour. We either model the scheduler (budgets, periods,
+   arrival rate — Part IV's open extension) or assume run-to-completion per
+   slice. Either way it is an *added* model, not read off `ddiode.c`.
+2. **The SDF relies on parser defaults.** `ddiode` has no `budget`/`period`
+   in `datadiode.system`; the Microkit tool supplies defaults. So even the
+   "surface" SDF underdetermines the system — schedulability reasoning needs
+   values the source text does not show.
+3. **Code-to-model correspondence is manual and unverified.** `dd_loop` and
+   the `step` relation are a hand-translation of `ddiode.c`; no mechanical
+   link (C semantics / AutoCorres) ties them to the compiled binary. A
+   mis-transcription would make the proofs about a different program.
+4. **Hardware/DMA is outside the MMU+capability story** (Part III): device
+   DMA is constrained only by an SMMU, which the SDF does not configure.
+5. **Capability enforcement, memory safety, sequential consistency,
+   zero-initialised memory, notification semantics** are trusted seL4/Microkit
+   properties (assumptions 1–8 above), not re-derived.
+
+So the boundary is: *the C control/data flow and the SDF access-control
+matrix are in scope; the scheduler, the toolchain defaults, the
+compilation step, and the hardware/DMA fabric are not.* The findings all sit
+inside this boundary, so they hold; the boundary marks what the proofs cannot
+have caught.
+
+**Reusability.** Yes — each application needs its own models, but not from
+zero. The *reusable* parts are the method and the scaffolding: the inductive
+trace style (Part I), the untrusted-driver / SDF-mapping adversary pattern
+(Part II), the IOMMU-conditional confidentiality template (Part III), and the
+UNITY progress template (Part V) all transfer to any Microkit information-flow
+component — only the per-application transition relation (the C control flow)
+and the SDF mapping table change. The *non-reusable* part is exactly item 3:
+the manual code-to-model transcription must be redone and re-audited for each
+new component. A verified C front-end would amortise that across applications;
+without one, the transcription cost recurs every time.
+
 ## Comparison of the Isabelle models
 
-| | `DataDiode.thy` (abstract) | `DataDiodeImpl.thy` (implementation) | `DataDiodeDMA.thy` (device DMA) |
-|---|---|---|---|
-| Source of truth | UPPAAL model | `ddiode.c` + `datadiode.system` | `datadiode.system` + seL4 DMA model |
-| Buffers | one-slot `pkt option` | 1024-slot rings, `{len, flags, bytes}` descriptors | flat physical memory |
-| Drivers | benign, fixed protocol | adversarial, confined to mapped regions | adversarial, DMA confined only by `C` |
-| TCB | whole model | `ddiode.c` + SDF + capability enforcement | `ddiode.c` + SDF + **SMMU** |
-| Confidentiality | holds unconditionally | holds (modulo occupancy, Finding 2) | holds **iff** DMA is confined |
-| What it shows | the architecture is right | what the code guarantees, and where it leaks | the diode property depends on an SMMU |
+| | `DataDiode` (abstract) | `DataDiodeImpl` (implementation) | `DataDiodeDMA` (device DMA) | `DataDiodeLive` / `…UNITY` (progress) |
+|---|---|---|---|---|
+| Source of truth | UPPAAL model | `ddiode.c` + `datadiode.system` | `datadiode.system` + seL4 DMA model | `ddiode.c` loop (abstracted to backlog) |
+| Buffers | one-slot `pkt option` | 1024-slot rings, `{len, flags, bytes}` | flat physical memory | backlog count (`nat`) |
+| Drivers | benign, fixed protocol | adversarial, confined to mappings | adversarial, DMA confined only by `C` | drain vs. fill actions |
+| Kind of property | safety | safety | safety | **liveness / termination** |
+| Headline | secrecy holds for all traces | confidentiality holds (modulo occupancy) | confidentiality **iff** DMA confined | loop halts; ◇-drained **iff** producer bounded |
+| Trusted base | whole model | `ddiode.c` + SDF + capabilities | `ddiode.c` + SDF + **SMMU** | + **scheduler fairness/rate** |
