@@ -12,6 +12,13 @@ Two Isabelle/HOL formalisations of the data diode application (issue #13):
    (Part II below). This model surfaces real findings that the
    abstract/UPPAAL view hides, including a backpressure channel from the
    inner to the outer side.
+3. [`DataDiodeDMA.thy`](DataDiodeDMA.thy) — a **device-DMA model** (Part III
+   below) that drops the "drivers are confined to their mapped regions"
+   assumption and asks what a bus-mastering NIC can do. It proves that
+   confidentiality holds **if and only if** device DMA is confined by an
+   IOMMU/SMMU — and exhibits a concrete exfiltration run when it is not.
+   This system's SDF configures **no** SMMU, so the gap is real (see the
+   "rogue-DMA gap" section below).
 
 Both theories are in one session. Check them with
 
@@ -194,13 +201,99 @@ to backpressure. With that change Theorem 5 holds with no hypothesis on
 inner-side behaviour at all (full noninterference for buffer memory), and no
 slot is ever skipped-but-flagged.
 
-## Comparison of the two Isabelle models
+## Trusted dependencies and the rogue-DMA gap (Finding 4)
 
-| | `DataDiode.thy` (abstract) | `DataDiodeImpl.thy` (implementation) |
-|---|---|---|
-| Source of truth | UPPAAL model | `ddiode.c` + `datadiode.system` |
-| Buffers | one-slot `pkt option` | 1024-slot rings, `{len, flags, bytes}` descriptors |
-| Drivers | benign, fixed protocol | adversarial (arbitrary writes to mapped regions) |
-| TCB | whole model | `ddiode.c` + SDF only |
-| Noninterference | holds unconditionally | fails (Finding 2); holds modulo occupancy |
-| What it shows | the architecture is right | what the code actually guarantees, and where it leaks |
+Every theorem in Part II is stated against an adversary that is **confined to
+the memory regions and channels the SDF maps to it** — in the model, an
+`OuterAct` step may rewrite only `outer_out`/`outer_rest`/`clk`. That
+confinement is **assumed**, not proved here; it is discharged by the seL4
+kernel's capability enforcement, which is a trusted dependency (the seL4
+functional-correctness/integrity proofs, not re-done here).
+
+That assumption has a sharp limitation that is easy to miss: **it covers only
+CPU-issued memory accesses, which go through the MMU. Device DMA bypasses the
+MMU and the capability system entirely.** A bus-mastering device accesses
+*physical* memory using whatever address its driver programmed into it; the
+page tables are not consulted. The only thing that can confine a device's DMA
+is an IOMMU (the **SMMU** on ARM), and only if the kernel configures and
+enforces it. Per the seL4 documentation, a DMA-capable device that is not
+behind a configured IOMMU is **part of the trusted computing base** — it can
+violate isolation, and the kernel correctness proof does not cover it.
+
+**This applies directly to the data diode, and the gap is real for this
+system as configured:**
+
+- The SDF configures **no SMMU**: `grep -i smmu datadiode.system` is empty;
+  there is no SMMU PD, region, or stream-ID binding.
+- The drivers are handed the **physical** addresses of their buffers
+  (`region_paddr` → `ring_buffer_paddr`, `packet_buffer_paddr`) and program
+  them straight into the i.MX8 Ethernet controller's DMA engine:
+  `eth.c` does `eth->erdsr = ring_buffer_paddr` and
+  `rbd[i].addr = packet_buffer_paddr + …`. Those `addr` fields are physical
+  addresses the NIC reads/writes — and they are just values the driver writes.
+
+The threat: `eth_outer` is the **externally-facing, untrusted** driver and it
+owns a DMA-capable NIC (`eth0`). A compromised `eth_outer` can program the
+NIC's descriptors with the physical address of the internal packet buffer (or
+scan physical RAM to find it) and have the NIC **DMA-read internal memory and
+transmit it out the external port** — bypassing the diode completely. The
+`ddiode` PD never sees this traffic, so Theorems 1–5 are simply about the
+wrong channel in that scenario.
+
+So the answer to "no rogue DMA writing outside mapped regions — is it true?"
+is **no, not for this system**: it holds only if an SMMU confines the NICs,
+which this SDF does not set up. Part III makes this precise.
+
+*Recommendation, in priority order:* (1) configure the SMMU to confine each
+NIC to its own buffer/ring regions — this is the load-bearing fix, without
+which `ddiode.c`'s correctness does not imply the diode property; (2) if the
+platform/Microkit build cannot drive the SMMU, then `eth_outer` and the
+`eth0` device are inside the confidentiality TCB, which largely defeats the
+diode and must be documented as a known limitation.
+
+---
+
+# Part III: the device-DMA model
+
+[`DataDiodeDMA.thy`](DataDiodeDMA.thy) drops the confinement assumption of
+Part II and models device DMA against flat physical memory, parameterised by a
+confinement predicate `C :: pd ⇒ addr ⇒ bool` (the IOMMU policy). It is small
+and self-contained, written as a locale `dma_model` over an abstract,
+injective region-to-address layout `addr_of` (the documented assumption:
+Microkit allocates distinct regions at disjoint physical ranges). A
+distinguished `secret` value lives in the internal packet buffer; the
+attacker's view is the set of values the external NIC has transmitted
+(`wire`).
+
+Two transitions: the inner side stores `secret` into an internal address, and
+the outer NIC DMA-reads an address `a` **if `C EthOuter a` permits** and puts
+the value on the wire. The results:
+
+- **`smmu_prevents_exfiltration`** — under the enforced policy
+  `smmu_confine` (a NIC may DMA only addresses in regions the SDF maps to its
+  PD), no reachable state ever has `secret ∈ wire`. Confidentiality holds.
+  The proof rests on `sides_disjoint`: the outer-side addresses and the
+  internal packet buffer are disjoint, which follows from region disjointness
+  and the SDF fact `PacketBufferInner ∉ pd_maps EthOuter`.
+- **`no_smmu_allows_exfiltration`** — under the unconstrained policy
+  `λ_ _. True` (no SMMU), there is a concrete two-step run that ends with
+  `secret ∈ wire`. Exfiltration succeeds.
+- **`exfiltration_iff_unconfined`** — the two together: the diode's
+  confidentiality is equivalent to DMA being confined. This turns the prose
+  caveat above into a machine-checked conditional.
+
+The model is deliberately minimal — it captures only the DMA read/transmit
+path, because that is the whole question. It says nothing about *timing* or
+other side channels, which remain out of scope (as does the abstraction of
+physical memory as a flat address space with disjoint regions).
+
+## Comparison of the Isabelle models
+
+| | `DataDiode.thy` (abstract) | `DataDiodeImpl.thy` (implementation) | `DataDiodeDMA.thy` (device DMA) |
+|---|---|---|---|
+| Source of truth | UPPAAL model | `ddiode.c` + `datadiode.system` | `datadiode.system` + seL4 DMA model |
+| Buffers | one-slot `pkt option` | 1024-slot rings, `{len, flags, bytes}` descriptors | flat physical memory |
+| Drivers | benign, fixed protocol | adversarial, confined to mapped regions | adversarial, DMA confined only by `C` |
+| TCB | whole model | `ddiode.c` + SDF + capability enforcement | `ddiode.c` + SDF + **SMMU** |
+| Confidentiality | holds unconditionally | holds (modulo occupancy, Finding 2) | holds **iff** DMA is confined |
+| What it shows | the architecture is right | what the code guarantees, and where it leaks | the diode property depends on an SMMU |

@@ -9,3 +9,4 @@ session DataDiode = HOL +
   theories
     DataDiode
     DataDiodeImpl
+    DataDiodeDMA
