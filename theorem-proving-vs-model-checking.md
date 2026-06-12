@@ -419,3 +419,62 @@ the abstraction. The inductive approach is the fallback for unbounded-data
 invariants that resist finite abstraction, and the route to a *machine-checked*
 guarantee — which is exactly the trade this whole document keeps surfacing:
 automatic-but-trusted-and-finite vs. manual-but-verified-and-unbounded.
+
+### Toward an exact reduction (the preferred route)
+
+The preference here is for an **exact** reduction, not an over-approximation —
+the right instinct for a security argument. An exact, bisimulation-preserving
+reduction yields a finite model on which a property holds **iff** it holds on
+the concrete system: *both* "secure" and "insecure" verdicts are trustworthy,
+with no spurious counterexamples and no CEGAR loop. Two routes are in view, and
+they converge.
+
+**Route 1 — exact data quotient (bisimulation / data independence).** Quotient
+the data by an equivalence the transitions and the property cannot distinguish;
+if the quotient is finite it is bisimilar to the concrete and exact for the
+temporal logic. Two structured cases make this tractable — and they are exactly
+the diode's:
+
+- **Data independence** (Lazić & Roscoe): a system that only stores, copies and
+  tests-equality of values — never inspecting them — admits a **threshold
+  theorem**: checking a small fixed domain is exact for *all* domains. The diode
+  forwards payloads without inspecting them, so the payload is data-independent
+  and reduces exactly; the header fields it does branch on (`type ∈
+  {IPV4,DATA,FWD}`, the finite MAC set) are already finite. So the message space
+  collapses to a small *exact* instance — `DataDiode.thy` already uses just three
+  packet shapes, which is this reduction by hand.
+- **Symmetry / bisimulation reduction**: where values or components are
+  interchangeable, the symmetry quotient is exact. The mature off-the-shelf
+  toolchain for exact data+fixpoint reduction is **mCRL2** (PBES + bisimulation
+  reduction, with timed extensions); **FDR** implements data independence
+  directly for CSP — and CoreFi is CSP-inspired, so the principle transfers. The
+  catch: UPPAAL has *no native data quotient*, so "in UPPAAL" means feeding it a
+  pre-reduced finite model.
+
+**Route 2 — the inductive step as a preprocessor.** Use theorem proving to
+*establish the exact reduction once*, then let UPPAAL check the finite instance
+(keeping the clocks). This is the same induction recommended earlier,
+repositioned: instead of proving the *property* by induction, prove the
+*reduction* —
+
+- a **cutoff theorem** ("a buffer of size K and N distinct messages suffice for
+  all sizes and all streams", by induction on the structure), after which UPPAAL
+  checks the cutoff instance; or
+- a **verified abstraction** (prove in Isabelle/Lean that the finite quotient is
+  bisimilar to the concrete `glts`), after which UPPAAL checks the quotient.
+
+**The two routes are one idea.** A bisimulation quotient / data-independence
+threshold *is* the exact reduction; the inductive preprocessor is *how you prove
+it exact* for the unbounded case a model checker cannot reach unaided. The
+division of labour is then precisely Duet's, applied to the abstraction rather
+than the property: **theorem proving makes the model finite-and-exact; UPPAAL
+model-checks it (with timing).** The diode is the easy witness — payload data
+independence makes the reduction almost free.
+
+The honest gap: an exact finite quotient is guaranteed only for *structured*
+data (data-independent, symmetric, or otherwise finite-quotient). For data with
+unbounded arithmetic relations no finite exact quotient need exist, and there
+the inductive proof of the *property itself* (`DataDiode.thy`) stays the only
+exact option. And because UPPAAL has no built-in exact data-reducer, the
+preprocessor is something Duet would build — or borrow from mCRL2/FDR — which is
+a concrete, well-scoped next step rather than off-the-shelf today.
