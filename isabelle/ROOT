@@ -1,8 +1,11 @@
 session DataDiode = HOL +
   description "
-    An Isabelle/HOL model and proof of the data-diode application,
-    as a comparison with the UPPAAL model (issue #13).
+    Isabelle/HOL models and proofs of the data-diode application (issue #13):
+    DataDiode     -- abstract model, comparison with the UPPAAL model;
+    DataDiodeImpl -- implementation-level model derived from ddiode.c and
+                     datadiode.system, with untrusted drivers.
   "
   options [document = false]
   theories
     DataDiode
+    DataDiodeImpl
