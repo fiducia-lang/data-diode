@@ -1,12 +1,13 @@
-# Comparing the Isabelle proofs with the UPPAAL model
+# Tooling and methodology around the data-diode proofs
 
-Extracted from [`isabelle/Readme.md`](isabelle/Readme.md). Two comparisons:
-the hand-rolled abstract Isabelle model against the original UPPAAL timed-
-automata model ([`uppaal/DataDiode.xml`](uppaal/DataDiode.xml)), and a
-forward-looking comparison of *verified* timed-automata tooling (AFP) against
-UPPAAL. The Isabelle theories themselves are documented in
-[`isabelle/Readme.md`](isabelle/Readme.md); section/challenge references below
-(e.g. C2, C6) point there.
+Companion to [`isabelle/Readme.md`](isabelle/Readme.md) (which documents the
+Isabelle theories themselves; section/challenge references below, e.g. C1, C2,
+C6, point there). It collects the cross-tool comparisons and assessments:
+
+1. the hand-rolled abstract Isabelle model vs. the original UPPAAL model;
+2. *verified* timed-automata tooling (AFP) vs. UPPAAL — scoping a future C6;
+3. the CParser/AutoCorres auto-formalisation effort, and the gap from it to a
+   fully automated end-to-end formalisation of the whole application.
 
 ## The abstract Isabelle model vs. the UPPAAL model
 
@@ -87,3 +88,73 @@ confidentiality and progress theorems, rather than being an external UPPAAL
 artifact we would have to trust separately. The cost is the engineering to
 install the AFP, express the diode (and a clock/budget model) in the supported
 subset, and accept reachability/leads-to rather than full TCTL.
+
+## The CParser/AutoCorres effort, and the gap to full auto-formalisation
+
+Everything above and in `isabelle/Readme.md` is, at bottom, a *hand-built*
+model: someone read the C and the SDF and wrote the Isabelle. Challenge C1 asks
+whether that hand step can be automated. We ran the seL4/Trustworthy-Systems
+front-end — the **C parser** and **AutoCorres** — on the diode to find out.
+Full details and reproduction are in
+[`isabelle/cparser/`](isabelle/cparser/); this section summarises what it
+bought and, more importantly, how far it is from auto-formalising the *whole
+application*.
+
+### What we did
+
+On the diode drain loop (a parser-friendly rendering of `ddiode.c`'s
+`OUTER_OUTPUT_CH` handler), the tools produced — **automatically**:
+
+- a deeply-embedded **Simpl** program, with a `Guard ArrayBounds` check on
+  every array access and an auto-derived `modifies` (frame) specification —
+  the **C parser**;
+- a **monadic-HOL** model (`diode_drain'`) plus `diode_drain'_ac_corres`, the
+  machine-checked theorem tying the monad back through Simpl to the C `Call` —
+  **AutoCorres**, whose abstraction step is *itself proved*.
+
+On that generated model we then **proved, by hand**, a safety property in three
+tactic lines: `diode_index_bounds` — the ring indices stay `< BUFFER_MAX`, i.e.
+spatial memory safety (the auto-inserted guards never fail). So the
+**C → Simpl → monad → refinement** spine is automatic; the human supplies only
+the C-subset rendering, the property statement, and a short proof. Frictions
+encountered: l4v is version-pinned (running it on Isabelle2025 needed MLton and
+two `$L4V_ARCH`/ROOT patches), and the parser accepts only a C subset (buffers
+rendered as arrays, not the original int-to-pointer addressing).
+
+### The gap to end-to-end auto-formalisation of the *application*
+
+The crucial point: **AutoCorres auto-formalises one link in a long chain — a
+sequential C function — not the data-diode security property.** A fully
+automated path from the source tree to "this system is a data diode" would have
+to cover all of the following, and only the first is automatable today:
+
+| Component of the app | Auto-formalisable? | Status / what's missing |
+|---|---|---|
+| `ddiode.c` function logic | ✅ yes (AutoCorres) | demonstrated on the drain loop; *full* would need `init`/`notified` too, the real pointer/MMIO addressing rather than the array rendering, and proving the **confidentiality/IFC** property (not just memory safety) on the generated monad, then transferring it to the C `Call` via `ac_corres` |
+| `eth.c` driver | ⬜ no | inline asm / MMIO / DMA have no C semantics — a hardware/DMA/concurrency model must be hand-built; but `eth.c` is the *untrusted adversary*, so the task is modelling its interface, not verifying it |
+| `datadiode.system` (SDF) | ⬜ no | not C; transcribed by hand to `pd_maps`/`chans`. No verified SDF→HOL exists; Microkit's own tool generates the system image, unverified |
+| **System composition** (the IFC theorem) | ⬜ no | the diode property is a *whole-system* property: it needs the per-PD models + the SDF access-control + kernel capability enforcement + the SMMU/DMA model + the scheduler, glued by a refinement. This layer is exactly our hand-built `DataDiodeImpl`/`DataDiodeDMA`/`DataDiodeLive`; **no tool produces it** |
+| Microkit glue / libmicrokit / event loop | ⬜ no | the `notified`/`init` dispatch and generated boot image are outside what we (or AutoCorres) modelled |
+| seL4 kernel, SMMU, scheduler, timing | ⬜ no | the trusted base — discharged by the seL4 proofs (capabilities, memory safety) and assumed for the rest (C2/C4/C6/C7) |
+
+So even with the front-end working perfectly, the automatic contribution is
+**"trusted C functions → monadic HOL, with a checked refinement."** Everything
+that makes it a *data-diode security argument* — the system model, the SDF
+semantics, the adversary/DMA/scheduler models, and the composition theorem —
+remains manual modelling plus the seL4 trusted base. There is no push-button
+route from the repository to the diode theorem, and there is unlikely to be:
+the security property is emergent from the architecture, not a property of any
+one C function.
+
+### The realistic end state
+
+The achievable "maximally automated" target is therefore **hybrid**: use
+AutoCorres to *generate* the model of `ddiode.c` and prove the diode's *local*
+behaviour on it, then **refine** that generated model into the hand-built
+system model (today's `DataDiodeImpl`), where the SDF access-control, the
+untrusted-driver/DMA adversary, and the scheduler live and where the
+information-flow theorem is actually stated. That would replace C1's hand
+transcription of the *trusted* code with a generated, mechanically-linked model
+— shrinking the trusted residue to the C parser, its C-subset semantics, and
+the SDF mapping — while leaving the system-level argument exactly where it has
+to be: hand-built, over an explicit adversary and an explicit trusted base.
