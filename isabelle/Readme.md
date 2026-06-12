@@ -492,10 +492,16 @@ statement, and a short proof are manual. The generated artifacts and the full
 auto/manual workflow table are in [`cparser/`](cparser/). Confirmed limits:
 (a) **version pinning** — l4v on Isabelle2025 needed MLton plus small
 `$L4V_ARCH`/ROOT patches; (b) **C subset / rendering** — buffers as arrays, a
-`while`-flag loop equivalent to `for(;;){break}` (Finding 3 still visible), and
-`eth.c` (inline asm / MMIO) out of scope (untrusted anyway). So C1 *shrinks*
-to trusting the parser + its C-subset semantics + the SDF mapping, with a
-rendering redone per component — see *Reusability* below.
+`while`-flag loop equivalent to `for(;;){break}` (Finding 3 still visible). On
+**`eth.c`**: it is *not* auto-formalisable — as written it fails `install_C_file`
+(inline asm), and its asm/MMIO/DMA parts have no C semantics for any tool to
+translate; they need a hand-built trusted hardware model (the C4/C6/C7
+boundary). This is a *boundary*, not a complexity, problem, and it coincides
+with the trust boundary — `eth.c` is the untrusted adversary by design, so its
+being un-auto-formalisable costs the confidentiality argument nothing (details
+in [`cparser/README.md`](cparser/README.md)). So C1 *shrinks* to trusting the
+parser + its C-subset semantics + the SDF mapping, with a rendering redone per
+component — see *Reusability* below.
 
 ### C2 — Scheduling, preemption, budget 🟡 partial
 Whether a handler runs to completion or is preempted on budget exhaustion is

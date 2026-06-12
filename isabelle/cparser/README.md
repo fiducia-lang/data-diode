@@ -94,3 +94,33 @@ This is the AutoCorres extension of the [original C-parser-only
 trial](#) and turns C1 from "open" into "demonstrated": a property of
 `ddiode.c`'s logic, proved on a tool-generated model that is mechanically tied
 back to the C.
+
+## Can `eth.c` be auto-formalised? No — and why that's a boundary, not a limit
+
+`ddiode.c` goes through this pipeline; **`eth.c` cannot, and not because its
+logic is too complex.** As written it will not even pass `install_C_file`: the
+inline assembly (`asm volatile("mrs %0, cntpct_el0")`, `isb sy`) is not C, and
+the parser accepts only StrictC. The deeper reason is that several parts of
+`eth.c` **have no C semantics for any tool to translate**:
+
+- inline assembly (the cycle counter);
+- volatile **MMIO** with hardware side effects (`eth->rdar = (1<<24)` kicks the
+  DMA engine, `eth->eir` clears interrupts);
+- **DMA**: the NIC asynchronously reads/writes the descriptor rings and packet
+  buffers — a concurrent agent, not sequential C;
+- seL4 cache-maintenance syscalls whose coherence semantics matter for the DMA.
+
+These are *inherently* outside automatic C→HOL translation; they require a
+hand-built, **trusted** hardware/DMA/concurrency model (the same boundary as
+challenges C4, C6, C7). The remaining pure-C parts of `eth.c` (ARP/IPv4/ICMP
+dispatch, checksums, ring arithmetic, the copy) *are* auto-formalisable — but
+only after that hardware is manually excised or axiomatised, and with extra
+proof work for the packet type-punning.
+
+So: **`eth.c` as a whole is not auto-formalisable** — a *boundary* problem
+(parts aren't C), not a complexity one. And that boundary coincides with the
+trust boundary: `eth.c` is the untrusted adversary by design, so its being
+un-auto-formalisable costs the confidentiality argument nothing. The
+high-value direction is not verifying the driver but tightening the *adversary
+/ hardware model* it runs against (the SMMU/DMA model of C4, a device model for
+the shared `eth_clk` of Finding 1).
