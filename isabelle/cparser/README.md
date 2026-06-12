@@ -81,19 +81,16 @@ demonstration of the path.)
   `util.h`), not the original `(void*)(uintptr_t)(VADDR + SIZE*idx)` arithmetic,
   which the typed-heap parser cannot interpret; and the loop uses a `running`
   flag (a `while` with structured exit) equivalent to `for(;;){ …; break; }`, so
-  the same file flows through both tools. `eth.c` (inline asm, volatile MMIO) is
-  out of scope — but it is the untrusted adversary anyway. Control flow and the
-  flag protocol, including Finding 3 (skip-without-clear on a full destination),
-  are preserved in the generated model.
+  the same file flows through both tools. Control flow and the flag protocol,
+  including Finding 3 (skip-without-clear on a full destination), are preserved
+  in the generated model. (`eth.c` is a separate matter — see the last section.)
 - **Trusted residue.** After this, the trust shrinks to: the C parser + its
   C-subset semantics, the parser-friendly rendering (per component), and the SDF
   mapping. AutoCorres's abstraction (step 4) is *itself proved*, so it adds no
   trust.
 
-This is the AutoCorres extension of the [original C-parser-only
-trial](#) and turns C1 from "open" into "demonstrated": a property of
-`ddiode.c`'s logic, proved on a tool-generated model that is mechanically tied
-back to the C.
+This turns C1 from "open" into "demonstrated": a property of `ddiode.c`'s
+logic, proved on a tool-generated model that is mechanically tied back to the C.
 
 ## Can `eth.c` be auto-formalised? No — and why that's a boundary, not a limit
 
