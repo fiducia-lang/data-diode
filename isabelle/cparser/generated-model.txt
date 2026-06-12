@@ -1,19 +1,18 @@
-### diode_drain_body_def
+### Simpl body from the C parser (diode_drain_body_def)
 ddiode_min_global_addresses.diode_drain_body \<equiv> TRY
-  SKIP;;
-TRY
-  WHILE 1 \<noteq> 0 DO
+  \<acute>running :== SCAST(32 signed \<rightarrow> 32) 1;;
+WHILE \<acute>running \<noteq> 0 DO
   lvar_nondet_init src_' src_'_update;;
 Guard ArrayBounds \<lbrace>\<acute>outer_output_index < SCAST(32 signed \<rightarrow> 32) 0x400\<rbrace> (IF UCAST(16 \<rightarrow> 32 signed) (flags_C (\<acute>outer_output.[unat \<acute>outer_output_index])) = 0 THEN
-  cbreak global_exn_var_'_update
-FI);;
-\<acute>src :== \<acute>outer_output_index;;
+  \<acute>running :== SCAST(32 signed \<rightarrow> 32) 0
+ELSE
+  \<acute>src :== \<acute>outer_output_index;;
 \<acute>outer_output_index :== \<acute>outer_output_index + SCAST(32 signed \<rightarrow> 32) 1;;
 IF \<acute>outer_output_index = SCAST(32 signed \<rightarrow> 32) 0x400 THEN
   \<acute>outer_output_index :== SCAST(32 signed \<rightarrow> 32) 0
 FI;;
 Guard ArrayBounds \<lbrace>\<acute>inner_input_index < SCAST(32 signed \<rightarrow> 32) 0x400\<rbrace> (IF UCAST(16 \<rightarrow> 32 signed) (flags_C (\<acute>inner_input.[unat \<acute>inner_input_index])) = 1 THEN
-  cbreak global_exn_var_'_update
+  \<acute>running :== SCAST(32 signed \<rightarrow> 32) 0
 ELSE
   Guard ArrayBounds \<lbrace>\<acute>inner_input_index < SCAST(32 signed \<rightarrow> 32) 0x400\<rbrace> (Guard ArrayBounds \<lbrace>\<acute>src < SCAST(32 signed \<rightarrow> 32) 0x400\<rbrace> (\<acute>inner_input :== Arrays.update \<acute>inner_input (unat \<acute>inner_input_index) (data_length_C_update (\<lambda>_. data_length_C (\<acute>outer_output.[unat \<acute>src])) (\<acute>inner_input.[unat \<acute>inner_input_index]))));;
 CALL copy_payload_'proc(\<acute>inner_input_index,\<acute>src);;
@@ -22,15 +21,42 @@ CALL microkit_notify_'proc(2);;
 \<acute>inner_input_index :== \<acute>inner_input_index + SCAST(32 signed \<rightarrow> 32) 1;;
 IF \<acute>inner_input_index = SCAST(32 signed \<rightarrow> 32) 0x400 THEN
   \<acute>inner_input_index :== SCAST(32 signed \<rightarrow> 32) 0
-FI
-FI);;
-Guard ArrayBounds \<lbrace>\<acute>src < SCAST(32 signed \<rightarrow> 32) 0x400\<rbrace> (\<acute>outer_output :== Arrays.update \<acute>outer_output (unat \<acute>src) (flags_C_update (\<lambda>_. SCAST(32 signed \<rightarrow> 16) 0) (\<acute>outer_output.[unat \<acute>src])));;
-SKIP
+FI;;
+Guard ArrayBounds \<lbrace>\<acute>src < SCAST(32 signed \<rightarrow> 32) 0x400\<rbrace> (\<acute>outer_output :== Arrays.update \<acute>outer_output (unat \<acute>src) (flags_C_update (\<lambda>_. SCAST(32 signed \<rightarrow> 16) 0) (\<acute>outer_output.[unat \<acute>src])))
+FI)
+FI)
 OD
-CATCH ccatchbrk global_exn_var_'
-END
 CATCH SKIP
 END
 
-### diode_drain_modifies
-\<forall>\<sigma>. ddiode_min_global_addresses.\<Gamma>\<turnstile>\<^bsub>/UNIV\<^esub> {\<sigma>} Call diode_drain_'proc {t. t may_only_modify_globals \<sigma> in [inner_input, inner_input_index, outer_output, outer_output_index]}
+### AutoCorres monadic model (diode_drain'_def)
+ddiode_min.diode_drain' \<equiv> do running <- whileLoop (\<lambda>running s. running \<noteq> 0)
+  (\<lambda>running. do guard (\<lambda>s. outer_output_index_'' s < 0x400);
+condition (\<lambda>s. UCAST(16 \<rightarrow> 32 signed) (flags_C (outer_output_'' s.[unat (outer_output_index_'' s)])) = 0)
+  (return 0)
+  (do src <- gets outer_output_index_'';
+modify (\<lambda>s. s\<lparr>outer_output_index_'' := outer_output_index_'' s + 1\<rparr>);
+condition (\<lambda>s. outer_output_index_'' s = 0x400)
+  (modify (outer_output_index_''_update (\<lambda>old. 0)))
+  skip;
+guard (\<lambda>s. inner_input_index_'' s < 0x400);
+condition (\<lambda>s. UCAST(16 \<rightarrow> 32 signed) (flags_C (inner_input_'' s.[unat (inner_input_index_'' s)])) = 1)
+  (return 0)
+  (do modify (\<lambda>s. s\<lparr>inner_input_'' := Arrays.update (inner_input_'' s) (unat (inner_input_index_'' s)) (data_length_C_update (\<lambda>a. data_length_C (outer_output_'' s.[unat src])) (inner_input_'' s.[unat (inner_input_index_'' s)]))\<rparr>);
+dst___unsigned'param <- gets inner_input_index_'';
+guard (\<lambda>s. inner_input_index_'' s < 0x400);
+modify (\<lambda>s. s\<lparr>inner_input_'' := Arrays.update (inner_input_'' s) (unat (inner_input_index_'' s)) (flags_C_update (\<lambda>_. 1) (inner_input_'' s.[unat (inner_input_index_'' s)]))\<rparr>);
+modify (\<lambda>s. s\<lparr>inner_input_index_'' := inner_input_index_'' s + 1\<rparr>);
+condition (\<lambda>s. inner_input_index_'' s = 0x400)
+  (modify (inner_input_index_''_update (\<lambda>old. 0)))
+  skip;
+modify (\<lambda>s. s\<lparr>outer_output_'' := Arrays.update (outer_output_'' s) (unat src) (flags_C_update (\<lambda>a. 0) (outer_output_'' s.[unat src]))\<rparr>);
+return running
+od)
+od)
+od) 1;
+skip
+od
+
+### AutoCorres C<->monad correspondence (diode_drain'_ac_corres)
+ac_corres (ddiode_min.lift_global_heap \<circ> globals) True ddiode_min_global_addresses.\<Gamma> (\<lambda>s. ()) ((\<lambda>s. True) and (\<lambda>x. True) \<circ> ddiode_min.lift_global_heap \<circ> globals) (liftE ddiode_min.diode_drain') (Call diode_drain_'proc)
