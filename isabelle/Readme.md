@@ -33,6 +33,83 @@ seconds. On macOS the binary lives at
 
 ---
 
+# Statistics
+
+| | Lines | Notes |
+|---|---|---|
+| `DataDiode.thy` | 478 | abstract model + proofs (Part I) |
+| `DataDiodeImpl.thy` | 891 | implementation model + proofs (Part II) |
+| `DataDiodeDMA.thy` | 267 | device-DMA model + proofs (Part III) |
+| **Total proof (`.thy`)** | **1,636** | ~20% of which is blank lines and `text`/`section` documentation |
+
+**Source covered.** The proofs model `ddiode.c` (141 lines — the
+`OUTER_OUTPUT_CH` drain loop, ~35 lines, plus init/notified scaffolding and
+the commented-out `INNER_INPUT_CH` branch), `include/util.h` (34 lines — the
+channel-buffer layout) and `datadiode.system` (136 lines — all PDs, mappings
+and channels). `eth.c` (583 lines) was *read* to confirm the buffer protocol
+and the DMA programming, but is **not** modelled — it is the untrusted
+adversary.
+
+**Verification cost.** Proof *checking* is exact and fast: `isabelle build`
+completes in **~2 seconds** (≈6 s CPU) for all three theories. Construction
+was a handful of build-iterate cycles per theory; the slow (~3 min) failed
+builds in the history were an Isabelle/ML stack overflow elaborating one
+proof (the witness run in `finding2_backpressure_channel`), not slow
+checking.
+
+# Assumptions and trusted base
+
+These are the gap between "the theorems are proved" and "the deployed system
+is secure" — roughly in order of how much weight they carry. Items 1–2 are
+the trusted seL4 base; items 3–10 are the modelling envelope of these proofs.
+Note that the findings below (shared clock page, backpressure channel, the
+skip bug, the DMA gap) are all *within* this envelope, so they hold
+regardless — the assumptions bound what the proofs could have *missed*, not
+what they found.
+
+1. **Capability enforcement is sound** (biggest). The adversary model — each
+   driver may touch only the regions/channels the SDF maps to it (`pd_maps`,
+   `chans`, the `OuterAct`/`InnerAct` rules) — is only meaningful if the seL4
+   kernel actually enforces those capabilities. Not verified here; it is the
+   seL4 integrity/functional-correctness proof, taken as a trusted
+   dependency.
+2. **Kernel memory safety and isolation.** No out-of-bounds access and — see
+   Part III / Finding 4 — **no rogue DMA outside mapped regions**. The
+   latter is *false* for this system as configured (no SMMU); Part III makes
+   the dependency explicit and conditional.
+3. **The C→model transcription is faithful, and unverified.** `dd_loop` is a
+   hand-translation of the C; nothing mechanically links it to the compiled
+   binary (no C semantics / AutoCorres bridge). A mis-transcription would
+   mean the proofs are about a different program.
+4. **Sequential consistency, atomic activations.** Memory is modelled SC;
+   real AArch64 is weakly ordered and `eth.c` does explicit cache
+   maintenance around DMA, all abstracted away. A handler activation is one
+   transition, with the loop-iteration count a free parameter (the `fuel` in
+   `DiodeRun`), which makes every loop prefix — hence coarse preemption —
+   reachable, but not instruction-level interleaving.
+5. **Microkit single-threaded event model.** The two static indices are
+   modelled as plain state with no concurrent re-entry — sound because
+   Microkit PDs are single-threaded handlers, but an assumption about the
+   execution model.
+6. **Loop termination is sidestepped** via `fuel` rather than proved; against
+   an adversary that refills the buffer forever the real loop need not
+   terminate. A modelling choice, harmless for the safety theorems.
+7. **Data abstraction.** Payloads are `nat ⇒ nat` byte functions and lengths
+   are `nat`; the 16-bit width of `data_length`/`flags`, integer overflow,
+   and `mycpy` correctness are not modelled (`mycpy` assumed to copy exactly
+   `length` bytes). `flags` is assumed to range over {0,1} in the channel
+   descriptors, matching `util.h` usage.
+8. **Zero-initialised memory** at boot, and standard notification semantics
+   (signals coalesce — modelled as a set).
+9. **Region disjointness** (Part III): distinct memory regions occupy
+   disjoint physical address ranges. True of a sane Microkit allocation;
+   stated as the locale assumption `regions_disjoint`.
+10. **Storage channels only.** Finding 1 catches the shared `eth_clk` page as
+    a *storage* channel; **timing** and other side channels (cache,
+    contention, the GPT) are out of scope.
+
+---
+
 # Part I: the abstract model (comparison with UPPAAL)
 
 Following the inductive approach of Paulson, *The Inductive Approach to
