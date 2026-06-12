@@ -202,7 +202,13 @@ then **discharge the residual obligations in a theorem prover** — the ones the
 model checker cannot, namely infinite-state and **resource-ownership**
 invariants (its motivating target is the sDDF zero-copy *buffer-ownership*
 invariant: every DMA buffer is held by exactly one component at all times — a
-separation-logic / capability property, not a provenance one). TP plays *two*
+separation-logic / capability property, not a provenance one). The data diode
+runs this same protocol in miniature: each channel slot's `flags` field is an
+ownership token (`0` = producer-owned/free, `1` = consumer-owned/ready),
+transferred by write-then-set-1 and drain-then-set-0 — so **Findings 2–3 are
+ownership-transfer bugs** (on destination-full, `ddiode.c` advances its index
+without clearing the flag, leaving the slot's ownership inconsistent). TP plays
+*two*
 roles, matching the two framings in play: (a) **summarising** each computation
 event's effect up to the CoreFi level (your framing), and (b) **closing**
 invariant obligations the MC leaves open (the Duet paper's framing).
@@ -321,11 +327,27 @@ that is a far better fit than timed zones:
 
 For the diode's unbounded *messages*, CSP data-independence and inductive /
 provenance reasoning are the relevant tools; UPPAAL's zone machinery is for a
-dimension the diode does not have. Conversely, if Duet ever takes on **timing**
-(bounded forwarding latency, the C2 schedulability bound), the time axis is
-exactly where zones — UPPAAL, or the verified Munta of the previous comparison —
-apply and induction does not. A maximally ambitious Duet would compose all
-three: data-independence/induction for the data-and-provenance invariant,
-separation-logic theorem proving for the ownership invariant, and (only if
-timing matters) zone-based reasoning for the latency bound — over one extracted
-CoreFi `glts`.
+dimension the *data flow* does not have. But there **is** a genuinely timed
+dimension here — **the scheduler** — and that is the actual reason to reach for
+UPPAAL. seL4's MCS scheduler gives each PD a **budget β** and **period δ**: a PD
+runs until it exhausts β within δ, is preempted, and is replenished next period,
+the scheduler always running the highest-priority runnable PD with budget left.
+Modelling that requires clocks, so timed automata is the natural (and about the
+only push-button) tool — and it is exactly the part CoreFi **abstracts away**
+(its PD is `(pri, irq, β, δ)` with "β and δ abstracted away for now"). So the
+two layers are complementary, not competing:
+
+- the **CoreFi `glts` (untimed)** — *what* each PD does and how they
+  communicate → model checking (data/provenance) + theorem proving (ownership);
+- a **UPPAAL timed model** of the scheduler — *when* each PD runs, from
+  budget/period/preemption.
+
+This is what discharges challenge **C2**: the diode's liveness needs both the
+protocol-level progress (`productive_progress` / `bounded_rounds`) **and** the
+scheduler granting enough budget for the diode to outpace the producer — the
+*rate condition*, which is a property of the timed scheduler, not of `ddiode.c`
+or the `glts`. A maximally ambitious Duet composes all three engines over one
+extracted `glts`: data-independence/induction for the data-and-provenance
+invariant, separation-logic theorem proving for the ownership invariant, and
+**zone-based reasoning (UPPAAL/Munta) for the timed scheduler** that fixes the
+rate/liveness condition (and any forwarding-latency bound, C6).
