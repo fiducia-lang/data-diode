@@ -350,10 +350,72 @@ ownership invariant, and timed reasoning (budget/period on `glts` locations,
 via refinement) for the rate/liveness condition (and any forwarding-latency
 bound, C6).
 
-> **Open.** The "symbolic extension of UPPAAL" meant here is a *separate
-> UPPAAL-based tool* for unbounded state/data — **not** the DBM/zone clock
-> abstraction. Comparing it head-to-head with the inductive approach
-> (arXiv:2105.06319) is the natural next step; it is left open pending which
-> tool is intended (candidates: LTSmin/opaal's decision-diagram symbolic
-> backend over UPPAAL models; IMITATOR for parametric timed automata; a
-> symbolic-data extension).
+### Symbolic UPPAAL (data abstraction) vs. the inductive approach
+
+The "symbolic extension of UPPAAL" meant here is **not** the DBM/zone clock
+machinery; it is a family of **data-abstraction front-ends** that reduce
+UPPAAL's bounded-data limitation by collapsing large/infinite *data* to a
+finite model, so UPPAAL's (timed) finite-state engine can then check it. The
+candidates under consideration:
+
+- **Predicate abstraction → heuristic guides** ("Using Predicate Abstraction to
+  Generate Heuristic Functions in UPPAAL", directed model checking with pattern
+  databases) — abstracts complex variable structures, primarily to *guide the
+  search* and fight state explosion.
+- **Compositional abstraction refinement (CEGAR) for timed systems** —
+  start coarse, refine the finite data approximation against spurious
+  counterexamples until the property is proved or a real counterexample found.
+- **UPPAAL PORT / component-based abstraction** (SaveCCM/REMES) — abstract the
+  *data flow between components* into finite-state interface behaviours, then
+  let UPPAAL check the timing. (Structurally this is what CoreFi's `alts`
+  already does by hiding local computation behind communication interfaces.)
+- **SystemC → UPPAAL via abstract interpretation** — slice and over-approximate
+  large variable spaces into a small valid finite design for UPPAAL.
+- **PBES (parameterized Boolean equation systems) + bisimulation quotient** —
+  resolve an infinite data domain into a finite bisimulation quotient before
+  passing the timing constraints forward.
+
+All five share one strategy: **abstract data → finite → (timed) model-check.**
+This is the exact dual of Paulson's inductive approach, which **reasons over
+unbounded data directly with no finiteness assumption**. Side by side:
+
+| | UPPAAL + data abstraction (the five above) | Inductive proof (Paulson) |
+|---|---|---|
+| Strategy | reduce infinite data to a finite model, then finite-state MC | induct over unbounded traces directly |
+| Automation | (semi-)automatic — CEGAR loop / push-button | manual proof (Basilisk automates the *provenance* subclass) |
+| Unbounded data | only if a precise-enough finite abstraction **exists** / CEGAR **converges** | unconditional — no finiteness needed |
+| Soundness | over-approx (predicate abstraction, abstract interpretation; spurious CEx → CEGAR) or **exact** (bisimulation quotient) | always sound |
+| **Timing** | **native** — it is still UPPAAL, clocks and all | **none** — untimed; cannot express the β/δ rate condition |
+| Counterexamples | yes — concrete diagnostic traces (great for debugging) | no — a failed proof is not a counterexample |
+| Trust | the abstraction **and** UPPAAL are *trusted*, not verified | machine-checked in a prover |
+| Effort | low; automatic | high; but unbounded generality + a checked guarantee |
+
+**The decisive axis for Fiducia is timing.** Because these are *UPPAAL*
+abstractions, they keep the clocks — so once β/δ re-enter as `glts`-location
+attributes, the data+timing problem stays inside **one** timed framework:
+abstract the data to finite, keep the timing, check the rate/latency property.
+The inductive approach handles unbounded data but is **untimed**, so it cannot
+express the rate condition at all. That makes the data-abstraction route the
+natural fit for your plan, with induction as the complement where it is needed:
+
+- **For the diode's provenance/secrecy invariant** (payload-agnostic), a finite
+  abstraction *trivially exists* — slice the payload away — so any of these
+  tools handles it automatically, and keeps timing. Induction (= `DataDiode.thy`)
+  and Basilisk also handle it; here abstraction is the cheaper, timed-compatible
+  route.
+- **For richer data invariants** where no finite abstraction converges (unbounded
+  counters, arithmetic relations on sequence numbers), the abstraction tools may
+  fail to terminate; induction has no such limit. This is induction's edge.
+- **Trust:** these abstractions are *unverified* front-ends to a *trusted* tool,
+  so a "verified" answer is only as trustworthy as UPPAAL + the abstractor —
+  unlike induction (Isabelle) or the verified Munta. The bisimulation-quotient
+  route (PBES) is exact, narrowing the soundness gap when a finite quotient
+  exists.
+
+**Net.** For the *timed* CoreFi model you are heading towards, UPPAAL +
+data abstraction (especially CEGAR, and the component-interface style that
+mirrors `alts`) is the coherent single-framework choice, at the cost of trusting
+the abstraction. The inductive approach is the fallback for unbounded-data
+invariants that resist finite abstraction, and the route to a *machine-checked*
+guarantee — which is exactly the trade this whole document keeps surfacing:
+automatic-but-trusted-and-finite vs. manual-but-verified-and-unbounded.
