@@ -291,7 +291,7 @@ inspecting). That has three sound treatments for the unbounded-value problem:
 
 | Route | Technique | Automatic? | This repo / Duet |
 |---|---|---|---|
-| A | **data-independence** (CSP, Lazić/Roscoe): payload-agnostic ⇒ a *fixed small* data domain is sound for *all* domains ⇒ finite `glts` ⇒ model-check | yes (FDR) | the CSP-native fit for CoreFi |
+| A | **data-independence** (CSP theory, Lazić/Roscoe): payload-agnostic ⇒ a *fixed small* data domain is sound for *all* domains ⇒ finite `glts` ⇒ model-check | yes | the abstraction principle; in the UPPAAL workflow realised by bounding the domain or the symbolic tool above |
 | B | **manual inductive proof** (Paulson) | no (manual) | **= `DataDiode.thy`** |
 | C | **automatic inductive invariant synthesis** (Basilisk: provenance invariants) | yes-ish (hints) | Duet's planned MC phase |
 
@@ -322,32 +322,38 @@ that is a far better fit than timed zones:
 | Infinity | Symbolic / abstract treatment | Tool |
 |---|---|---|
 | dense **time** | zones / DBMs | UPPAAL; verified Munta/`Timed_Automata` |
-| unbounded **message values** | **CSP data-independence** (Lazić/Roscoe); data abstraction | FDR |
+| unbounded **message values** | **data-independence** (Lazić/Roscoe); data abstraction | CSP theory; a UPPAAL-based symbolic tool (TBD) |
 | unbounded **runs / sessions / provenance** | rule **induction** (Paulson); provenance-invariant **synthesis** (Basilisk) | Isabelle; Basilisk |
 
-For the diode's unbounded *messages*, CSP data-independence and inductive /
-provenance reasoning are the relevant tools; UPPAAL's zone machinery is for a
-dimension the *data flow* does not have. But there **is** a genuinely timed
-dimension here — **the scheduler** — and that is the actual reason to reach for
-UPPAAL. seL4's MCS scheduler gives each PD a **budget β** and **period δ**: a PD
-runs until it exhausts β within δ, is preempted, and is replenished next period,
-the scheduler always running the highest-priority runnable PD with budget left.
-Modelling that requires clocks, so timed automata is the natural (and about the
-only push-button) tool — and it is exactly the part CoreFi **abstracts away**
-(its PD is `(pri, irq, β, δ)` with "β and δ abstracted away for now"). So the
-two layers are complementary, not competing:
+Two clarifications on how this maps onto the Fiducia toolchain (the `glts` is
+model-checked in **UPPAAL** — currently untimed):
 
-- the **CoreFi `glts` (untimed)** — *what* each PD does and how they
-  communicate → model checking (data/provenance) + theorem proving (ownership);
-- a **UPPAAL timed model** of the scheduler — *when* each PD runs, from
-  budget/period/preemption.
+- **UPPAAL's DBM/zone machinery is UPPAAL's *timed* engine** (the clock
+  dimension). It is *not* the "symbolic extension" relevant to unbounded
+  *messages*; that is a **separate tool built on UPPAAL** (identification and
+  comparison with the inductive approach is left open below).
+- **Timing is not modelled by a separate scheduler automaton.** The plan is to
+  attach each PD's **budget β** and **period δ** as **attributes on its `glts`
+  locations**, and to reason about the resulting timed properties through the
+  **refinement relation** — currently unexplored, to be revisited. CoreFi today
+  declares `(pri, irq, β, δ)` with "β and δ abstracted away for now", so this is
+  the natural place the time dimension re-enters.
 
-This is what discharges challenge **C2**: the diode's liveness needs both the
+This is the home of challenge **C2**: the diode's liveness needs both the
 protocol-level progress (`productive_progress` / `bounded_rounds`) **and** the
 scheduler granting enough budget for the diode to outpace the producer — the
-*rate condition*, which is a property of the timed scheduler, not of `ddiode.c`
-or the `glts`. A maximally ambitious Duet composes all three engines over one
-extracted `glts`: data-independence/induction for the data-and-provenance
-invariant, separation-logic theorem proving for the ownership invariant, and
-**zone-based reasoning (UPPAAL/Munta) for the timed scheduler** that fixes the
-rate/liveness condition (and any forwarding-latency bound, C6).
+*rate condition*, which is a property of the (future) timed `glts`, not of
+`ddiode.c` or the untimed `glts`. A maximally ambitious Duet composes all the
+engines over one extracted `glts`: data-independence/induction for the
+data-and-provenance invariant, separation-logic theorem proving for the
+ownership invariant, and timed reasoning (budget/period on `glts` locations,
+via refinement) for the rate/liveness condition (and any forwarding-latency
+bound, C6).
+
+> **Open.** The "symbolic extension of UPPAAL" meant here is a *separate
+> UPPAAL-based tool* for unbounded state/data — **not** the DBM/zone clock
+> abstraction. Comparing it head-to-head with the inductive approach
+> (arXiv:2105.06319) is the natural next step; it is left open pending which
+> tool is intended (candidates: LTSmin/opaal's decision-diagram symbolic
+> backend over UPPAAL models; IMITATOR for parametric timed automata; a
+> symbolic-data extension).
