@@ -1,10 +1,11 @@
 # Isabelle/HOL Models of the Data Diode
 
-Four Isabelle/HOL theories about the data diode application (issue #13):
+Five Isabelle/HOL theories about the data diode application (issue #13):
 
-1. [`DataDiode.thy`](DataDiode.thy) — an **abstract model**, built as a
-   comparison with the UPPAAL timed-automata model in
-   [`uppaal/DataDiode.xml`](../uppaal/DataDiode.xml) (Part I below);
+1. [`DataDiode.thy`](DataDiode.thy) — an **abstract** inductive-trace model
+   (Part I below). It is built mirroring the UPPAAL timed-automata model in
+   [`uppaal/DataDiode.xml`](../uppaal/DataDiode.xml); the head-to-head
+   comparison with UPPAAL lives in [`../uppaal-comparison.md`](../uppaal-comparison.md);
 2. [`DataDiodeImpl.thy`](DataDiodeImpl.thy) — an **implementation-level
    model** derived directly from the original code and system description:
    `ddiode.c`, `include/util.h` and the Microkit SDF `datadiode.system`,
@@ -66,7 +67,8 @@ and the DMA programming, but is **not** modelled — it is the untrusted
 adversary.
 
 **Verification cost.** Proof *checking* is exact and fast: `isabelle build`
-completes in **~2 seconds** (≈6 s CPU) for all four theories. Construction
+completes in **~2 seconds** (≈6 s CPU) for the four-theory `DataDiode` session
+(the UNITY theory adds a one-off `HOL-UNITY` build). Construction
 was a handful of build-iterate cycles per theory; the slow (~3 min) failed
 builds in the history were an Isabelle/ML stack overflow elaborating one
 proof (the witness run in `finding2_backpressure_channel`), not slow
@@ -130,7 +132,7 @@ what they found.
 
 ---
 
-# Part I: the abstract model (comparison with UPPAAL)
+# Part I: the abstract model
 
 Following the inductive approach of Paulson, *The Inductive Approach to
 Verifying Cryptographic Protocols* ([arXiv:2105.06319](https://arxiv.org/abs/2105.06319)),
@@ -189,25 +191,15 @@ proved here also cover the stricter UPPAAL scheduling.
    `observer_independent_of_internal`: purging *all* internal-network and
    diode-internal events from a trace yields another valid trace with the
    same external view (Goguen–Meseguer style, proved via the two unwinding
-   lemmas `high_invisible` and `low_sim`). UPPAAL cannot state this two-trace
-   property as a single reachability query.
+   lemmas `high_invisible` and `low_sim`).
 
 4. **Liveness sanity checks** — `ext_packet_reaches_internal` and
    `attacker_observes_replies` exhibit concrete traces showing the diode does
    forward external packets inward and the outer driver does answer requests,
    so the secrecy theorems are not vacuous.
 
-## Comparison with the UPPAAL model
-
-| | UPPAAL | Isabelle/HOL |
-|---|---|---|
-| Formalism | network of timed automata | inductively defined trace set |
-| Verification | exhaustive finite-state search | machine-checked induction proof |
-| State space | finite (3 packet shapes per network) | unbounded traces, no finiteness needed |
-| Scheduling | committed locations make handler chains atomic | fully interleaved (a sound over-approximation) |
-| Secrecy | one reachability query, *Not satisfied* | invariant + per-trace theorems |
-| Noninterference | not expressible as a single query | proved via unwinding (`noninterference`) |
-| Effort | model + click | model + ~100 lines of proof |
+The head-to-head comparison with the UPPAAL model has moved to
+[`../uppaal-comparison.md`](../uppaal-comparison.md).
 
 ---
 
@@ -280,9 +272,8 @@ All three findings are machine-checked theorems in the theory.
   strict noninterference **fails** for the implementation. The theorem
   exhibits two runs, identical in all outer-side and diode steps, that end
   with observably different outer buffers (~1 bit per skipped slot). The
-  abstract model of Part I (like the UPPAAL model) has no backpressure, which
-  is exactly why its full-noninterference theorem cannot transfer to the
-  implementation.
+  abstract model of Part I has no backpressure, which is exactly why its
+  full-noninterference theorem cannot transfer to the implementation.
 
 - **Finding 3 — skipped-but-flagged slot on destination-full** (same
   witness). In the destination-full branch, `ddiode.c` has already advanced
@@ -528,8 +519,8 @@ confidentiality holds **iff** DMA is confined, and exhibits the exfiltration
 run when it is not. The dependency is now a checked theorem, not a caveat.
 
 ### C5 — Liveness checking ✅ addressed
-The first five-sixths of the development is *safety*; liveness needs temporal
-operators that plain HOL lacks.
+Parts I–III are *safety*; liveness needs temporal operators that plain HOL
+lacks.
 **Response:** [`unity/DataDiodeUNITY.thy`](unity/DataDiodeUNITY.thy) (Part V)
 uses the `HOL-UNITY` library — `leadsTo` (LTL ◇, "eventually") and `Always`
 (LTL □, "invariant") — to prove the backlog is eventually drained
@@ -550,7 +541,8 @@ timed temporal logic — but they are not installed here, and even there full
 **TCTL** with a push-button tactic comparable to UPPAAL is not turnkey.
 Closing this would mean integrating the AFP timed-automata stack or building a
 clock model — a substantial undertaking, and the cleanest place where UPPAAL
-remains complementary rather than subsumed.
+remains complementary rather than subsumed. Expanded in
+[`../uppaal-comparison.md`](../uppaal-comparison.md).
 
 ### C7 — Concurrency 🟡 partial
 The system is modelled as **atomic interleaved steps** (the `step`/`run`
@@ -600,66 +592,3 @@ without one, the transcription cost recurs every time.
 | Kind of property | safety | safety | safety | **liveness / termination** |
 | Headline | secrecy holds for all traces | confidentiality holds (modulo occupancy) | confidentiality **iff** DMA confined | loop halts; ◇-drained **iff** producer bounded |
 | Trusted base | whole model | `ddiode.c` + SDF + capabilities | `ddiode.c` + SDF + **SMMU** | + **scheduler fairness/rate** |
-
----
-
-# Appendix: verified timed automata (AFP) vs. UPPAAL (elaborating C6)
-
-Challenge C6 (timed behaviour) is the one place UPPAAL still does something
-our untimed Isabelle models cannot. The natural question is whether the
-Isabelle ecosystem could close that gap with a *verified* timed-automata
-stack. This section compares the two. **It is a capabilities comparison from
-the literature and tool documentation, not something benchmarked in this
-repository** — the AFP is not installed here and these models are untimed, so
-nothing below was run; it is intended to scope a future C6 effort.
-
-## The two stacks
-
-- **UPPAAL** — the de-facto industrial model checker for networks of timed
-  automata, in development since ~1995 (Uppsala/Aalborg). Symbolic
-  zone/DBM-based, heavily engineered in C++, with a GUI, simulator and trace
-  diagnostics. Specialised variants: **SMC** (statistical MC for stochastic /
-  hybrid models), **TIGA** (timed games), **Stratego** (controller synthesis /
-  learning), **CORA** (priced/cost-optimal TA).
-- **AFP timed automata** — Simon Wimmer's `Timed_Automata` entry (TA semantics
-  + the DBM/zone abstraction, with soundness and finiteness machine-checked in
-  Isabelle/HOL), and **Munta**, a *fully verified, executable* TA model checker
-  (Wimmer, Lammich and others) whose code is generated from the Isabelle proof.
-  Munta ingests a format close to UPPAAL's and checks reachability; later work
-  adds verified/certified liveness (Büchi emptiness). `MITL` (metric temporal
-  logic → TA) exists as a separate, more experimental entry.
-
-## Side by side
-
-| Dimension | UPPAAL | AFP `Timed_Automata` / Munta |
-|---|---|---|
-| **Trust** | The tool is *trusted*, not verified; tool bugs are possible (some found historically). Results are believed, not proved. | The checker is *proved correct* in Isabelle; Munta emits **certificates** for both positive and negative answers, independently checkable. This is the decisive difference. |
-| **Clock abstraction** | DBMs + extrapolation (LU-bounds / k-normalisation) for a finite zone graph. State of the art, highly tuned. | DBMs + extrapolation **formalised and proved sound/complete and finite** in HOL. Same algorithmic idea, with a machine-checked correctness argument. |
-| **Property logic** | A TCTL *fragment*: reachability `E<> p`, safety/invariance `A[] p`, `E[] p`, `A<> p`, and leads-to `p --> q`, with clock and bounded-int constraints. No nested temporal operators. Newer versions add `sup`/`inf` quantitative queries. | **Reachability/safety** is the solid, verified core (the dual of `E<>`/`A[]`). **Liveness** (Büchi/leads-to) is more recent and via certification rather than a turnkey command. Full nested **TCTL** is *not* turnkey in either tool — UPPAAL also restricts to a fragment. |
-| **Performance / scale** | Orders of magnitude faster; handles large industrial models; decades of optimisation (symbolic state space, active-clock reduction, federations). | Verified executable code (via Imperative-HOL / Isabelle-LLVM). Competitive on benchmarks but generally slower; a research-grade tool, narrower feature set. |
-| **Modelling features** | Networks of TA, urgent/committed locations, broadcast/urgent channels, bounded integers, templates, C-like update functions, plus the SMC/games/priced variants. | A substantial UPPAAL-like subset (networks, integer state, the common location/channel features) aimed at reachability; no verified counterpart yet to SMC, timed games, or priced TA. |
-| **Diagnostics** | Shortest/fastest diagnostic traces, interactive simulator, GUI. | Batch, textual; the payoff is the **certificate**, not interactive exploration. |
-| **Composability with proof** | Standalone; a result is an external artifact you must trust or re-justify in any larger argument. | Lives *inside* Isabelle: a model-checking result can be **composed** with hand proofs, refinements, or other theories (e.g. fed into a larger IFC/refinement development like this repo's). |
-| **Maturity / ecosystem** | Mature, industrial, large user base, taught widely, rich tooling. | Research-grade, smaller scope, fewer features; maintained as AFP entries that are re-checked each Isabelle release. |
-
-## Reading of the trade-off
-
-The two are **complementary, not competing**. UPPAAL is the right tool to
-*explore and find* timed behaviour: fast, expressive within its TCTL fragment,
-great diagnostics — exactly why the original [`../uppaal/DataDiode.xml`](../uppaal/DataDiode.xml)
-model used it. The AFP stack is the right tool to *trust a timed result with
-no tool in the TCB*: the checker itself is proved correct and emits
-independently-checkable certificates, and the result can be glued into a larger
-Isabelle development. Neither delivers full, push-button TCTL — both live in a
-reachability-plus-leads-to world — so neither subsumes the other for rich
-real-time temporal properties.
-
-For this project specifically: were we to take on C6 (e.g. a *bounded
-forwarding-latency* property, or a *real-time schedulability* bound feeding
-the C2 liveness story), Munta/`Timed_Automata` is the natural fit precisely
-because the timed result would then sit in the **same trusted framework** as
-the confidentiality and progress theorems, rather than being an external
-UPPAAL artifact we would have to trust separately. The cost is the
-engineering to install the AFP, express the diode (and a clock/budget model)
-in the supported subset, and accept reachability/leads-to rather than full
-TCTL.
