@@ -197,6 +197,21 @@ proved here also cover the stricter UPPAAL scheduling.
    forward external packets inward and the outer driver does answer requests,
    so the secrecy theorems are not vacuous.
 
+## Comparison with the UPPAAL model
+
+Since the abstract model mirrors the five UPPAAL templates (see *The model*
+above), the two verifications of *this example* can be compared head to head:
+
+| | UPPAAL | Isabelle/HOL |
+|---|---|---|
+| Formalism | network of timed automata | inductively defined trace set |
+| Verification | exhaustive finite-state search | machine-checked induction proof |
+| State space | finite (3 packet shapes per network) | unbounded traces, no finiteness needed |
+| Scheduling | committed locations make handler chains atomic | fully interleaved (a sound over-approximation) |
+| Secrecy | one reachability query, *Not satisfied* | invariant + per-trace theorems |
+| Noninterference | not expressible as a single query | proved via unwinding (`noninterference`) |
+| Effort | model + click | model + ~100 lines of proof |
+
 ---
 
 # Part II: the implementation-level model
