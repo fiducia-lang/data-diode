@@ -34,6 +34,22 @@ FIELDS = ("input_tokens", "cache_creation_input_tokens",
 SHORT = {"input_tokens": "input", "cache_creation_input_tokens": "cache_w",
          "cache_read_input_tokens": "cache_r", "output_tokens": "output"}
 
+# Standard Claude Opus 4.x pricing, USD per million tokens (claude.com/pricing).
+# Cache writes are split 5-minute (1.25x input) vs 1-hour (2x input); the
+# transcript records the split under usage.cache_creation. NOTE: if the
+# 1M-context tier carries a long-context premium above 200k tokens, the true
+# cost is higher than this estimate (most turns here ran with a large context).
+RATES = {"input": 15.0, "cache_w_5m": 18.75, "cache_w_1h": 30.0,
+         "cache_r": 1.50, "output": 75.0}
+
+
+def cost_usd(acc):
+    return (acc["input_tokens"] * RATES["input"]
+            + acc["cw_5m"] * RATES["cache_w_5m"]
+            + acc["cw_1h"] * RATES["cache_w_1h"]
+            + acc["cache_read_input_tokens"] * RATES["cache_r"]
+            + acc["output_tokens"] * RATES["output"]) / 1_000_000
+
 
 def transcript_dir(cwd):
     """Map a working directory to its Claude Code transcript directory."""
@@ -88,12 +104,15 @@ def commit_bounds(path):
 
 
 def zero():
-    return {k: 0 for k in FIELDS} | {"messages": 0}
+    return {k: 0 for k in FIELDS} | {"messages": 0, "cw_5m": 0, "cw_1h": 0}
 
 
 def add(acc, u):
     for k in FIELDS:
         acc[k] += u.get(k, 0) or 0
+    cc = u.get("cache_creation") or {}
+    acc["cw_5m"] += cc.get("ephemeral_5m_input_tokens", 0) or 0
+    acc["cw_1h"] += cc.get("ephemeral_1h_input_tokens", 0) or 0
     acc["messages"] += 1
 
 
@@ -101,12 +120,25 @@ def fmt(n):
     return f"{n:,}"
 
 
+SHOW_COST = False
+
+
+def header_line(w, label="bucket"):
+    h = (f"{label:<{w}} {'msgs':>6} "
+         + " ".join(f"{SHORT[k]:>13}" for k in FIELDS)
+         + f" {'billable_in':>15}")
+    return h + f" {'cost_usd':>10}" if SHOW_COST else h
+
+
 def print_row(label, acc, w):
     cells = [fmt(acc[k]) for k in FIELDS]
     billable = acc["input_tokens"] + acc["cache_creation_input_tokens"] + acc["cache_read_input_tokens"]
-    print(f"{label:<{w}} {acc['messages']:>6} "
-          + " ".join(f"{c:>13}" for c in cells)
-          + f" {fmt(billable):>15}")
+    row = (f"{label:<{w}} {acc['messages']:>6} "
+           + " ".join(f"{c:>13}" for c in cells)
+           + f" {fmt(billable):>15}")
+    if SHOW_COST:
+        row += f" {'$' + format(cost_usd(acc), ',.2f'):>10}"
+    print(row)
 
 
 def main():
@@ -122,9 +154,14 @@ def main():
     ap.add_argument("--by-commit", action="store_true",
                     help="break down by commit interval (work leading to each commit)")
     ap.add_argument("--path", help="restrict --by-commit to commits touching this path")
+    ap.add_argument("--cost", action="store_true",
+                    help="add an estimated USD cost column (standard Opus rates; see RATES)")
     ap.add_argument("--since", help="ISO timestamp lower bound (inclusive)")
     ap.add_argument("--until", help="ISO timestamp upper bound (inclusive)")
     args = ap.parse_args()
+
+    global SHOW_COST
+    SHOW_COST = args.cost
 
     files = pick_files(args)
     total = zero()
@@ -162,9 +199,7 @@ def main():
                     add(buckets[i], u)
             prev = edge
         w = max([24] + [len(l) for l in labels])
-        header = (f"{'work leading to commit':<{w}} {'msgs':>6} "
-                  + " ".join(f"{SHORT[k]:>13}" for k in FIELDS)
-                  + f" {'billable_in':>15}")
+        header = header_line(w, "work leading to commit")
         print(f"transcripts: {', '.join(os.path.basename(f) for f in files)}")
         if span[0]:
             print(f"time span:   {span[0]}  ..  {span[1]}")
@@ -181,9 +216,7 @@ def main():
         return
 
     w = max([24] + [len(b) for b in by_branch]) if args.by_branch else 24
-    header = (f"{'bucket':<{w}} {'msgs':>6} "
-              + " ".join(f"{SHORT[k]:>13}" for k in FIELDS)
-              + f" {'billable_in':>15}")
+    header = header_line(w)
     print(f"transcripts: {', '.join(os.path.basename(f) for f in files)}")
     if span[0]:
         print(f"time span:   {span[0]}  ..  {span[1]}")

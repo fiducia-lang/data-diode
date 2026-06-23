@@ -194,16 +194,18 @@ python3 isabelle/token-usage.py --by-commit --path isabelle/
 ```
 
 which buckets each agent turn under the commit it preceded (i.e. the work
-leading up to that theory's commit).
+leading up to that theory's commit). Adding `--cost` appends the USD estimate
+(standard Claude Opus 4.x rates: \$15 / \$75 per M input / output tokens,
+\$1.50 per M cache-read, cache-writes at the 5-min/1-hour split).
 
-| Theory | Lines | Agent turns | Output tok | Billable input † | Check time |
-|---|---|---|---|---|---|
-| `DataDiode.thy` (abstract) | 478 | 51 | 220 k | 3.5 M | ~2 s (session) |
-| `DataDiodeImpl.thy` (impl) | 891 | 67 | 359 k | 14.4 M | ~2 s (session) |
-| `DataDiodeDMA.thy` (DMA) | 267 | 49 | 115 k | 9.0 M | ~2 s (session) |
-| `DataDiodeLive.thy` (liveness) | 307 | 50 | 137 k | 12.3 M | ~2 s (session) |
-| `unity/DataDiodeUNITY.thy` ‡ | 133 | 80 | 133 k | 24.1 M | one-off `HOL-UNITY` build |
-| `EthForward.thy` (Part VI) | 423 | 111 | 253 k | 33.8 M | ~2 s (session) |
+| Theory | Lines | Agent turns | Output tok | Billable input † | Est. cost ‖ | Check time |
+|---|---|---|---|---|---|---|
+| `DataDiode.thy` (abstract) | 478 | 51 | 220 k | 3.5 M | \$34 | ~2 s (session) |
+| `DataDiodeImpl.thy` (impl) | 891 | 67 | 359 k | 14.4 M | \$54 | ~2 s (session) |
+| `DataDiodeDMA.thy` (DMA) | 267 | 49 | 115 k | 9.0 M | \$24 | ~2 s (session) |
+| `DataDiodeLive.thy` (liveness) | 307 | 50 | 137 k | 12.3 M | \$31 | ~2 s (session) |
+| `unity/DataDiodeUNITY.thy` ‡ | 133 | 80 | 133 k | 24.1 M | \$65 | one-off `HOL-UNITY` build |
+| `EthForward.thy` (Part VI) | 423 | 111 | 253 k | 33.8 M | \$81 | ~2 s (session) |
 
 > † **Billable input is cache-dominated and tracks context size, not work.**
 > It is ~99% `cache_read` — the conversation context replayed on every turn —
@@ -228,9 +230,36 @@ leading up to that theory's commit).
 > stack overflow (the `finding2_backpressure_channel` witness run) sits inside
 > the `DataDiodeImpl` bucket.
 >
+> ‖ **Cost is an estimate at standard Opus rates** (`token-usage.py --cost`),
+> and is dominated by *cache reads*, not generation — see the structure below.
+> If the 1M-context tier carries a long-context premium above 200 k tokens
+> (most turns here ran with a large context), the true cost is higher.
+>
 > *Caveat on attribution:* turns are bucketed by the commit they preceded, so
 > doc/refactor commits and the long first-session tail blur the boundaries;
 > treat the per-theory split as ±1 commit, not exact.
+
+**Whole-project cost and where it goes.** Across all ~1,130 turns the run cost
+**≈ \$1,080** (standard rates). The striking part is the *structure*, not the
+total:
+
+| Component | Tokens | Cost | Share |
+|---|---|---|---|
+| Cache read (context replayed each turn) | ~480 M | ~\$720 | **66 %** |
+| Cache write | ~6.2 M | ~\$185 | 17 % |
+| Output (text actually generated) | ~2.3 M | ~\$176 | 16 % |
+| Input (uncached) | ~0.1 M | ~\$2 | <1 % |
+
+So **two-thirds of the dollar cost is paying to re-read the growing
+conversation context on every turn**, not to generate proofs — and the single
+most expensive commit-bucket (\$314, the long first-session documentation tail
+of 234 turns) is expensive for exactly that reason, not for proof difficulty.
+The genuinely proof-bearing theories are cheap (\$24–\$81 each); the two
+cost centres are *long sessions* (cache-read multiplier) and the *C1
+AutoCorres trial* (~\$224 across its commits — toolchain debugging, again not
+proof difficulty). Practical lesson for the report: for cost, **session length
+and context hygiene dominate**; compacting or splitting sessions would have cut
+the bill far more than any proof-side optimisation.
 
 ### 6.2 Faithfulness cost: abstract vs implementation, same property
 
