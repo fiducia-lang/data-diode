@@ -193,11 +193,25 @@ proof-method trial-and-error vs modelling). Checking time is already known.
 | `DataDiodeDMA.thy` | 267 | _TBD_ | _TBD_ | _TBD_ | ~2 s (session) |
 | `DataDiodeLive.thy` | 307 | _TBD_ | _TBD_ | _TBD_ | ~2 s (session) |
 | `unity/DataDiodeUNITY.thy` | 133 | _TBD_ | _TBD_ | _TBD_ | one-off `HOL-UNITY` build |
-| `EthForward.thy` | 423 | _TBD_ | _TBD_ | _TBD_ | ~2 s (session) |
+| `EthForward.thy` | 423 | 4 (3 failed) † | _TBD_ | _not introspectable_ | ~2 s (session) |
 
-> Source: per-session transcript / build logs. Note the known outlier — the
-> ~3-min Isabelle/ML stack overflow elaborating `finding2_backpressure_channel`
-> — so the distribution, not just the total, is the interesting part.
+> † `EthForward.thy` is the only row observed directly (this session): 4 build
+> invocations, 3 failing. Notably **all three failures were `text`-antiquotation
+> or reserved-name issues** (`\<^const>`/`\<^locale>` referencing a yet-undefined
+> name; the reserved identifier `is_`), **none a proof-method failure** — the
+> proofs themselves checked on the first attempt. That asymmetry (surface/syntax
+> iteration dominating, proof iteration near-zero) is itself a finding worth the
+> report.
+>
+> Source for the rest: per-session transcript / build logs. Two caveats on why
+> the cells are blank: (a) **token spend is not introspectable** from inside the
+> agent — there is no counter exposed, so per-theory tokens must be recovered
+> from external session/billing logs, not from the model; (b) theories 1–5 and
+> the `cparser` trial were built in an **earlier session**, available here only
+> as a compaction summary, not at per-theory granularity. Note also the known
+> outlier — the ~3-min Isabelle/ML stack overflow elaborating
+> `finding2_backpressure_channel` — so the distribution, not just the total, is
+> the interesting part.
 
 ### 6.2 Faithfulness cost: abstract vs implementation, same property
 
