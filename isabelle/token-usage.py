@@ -34,21 +34,36 @@ FIELDS = ("input_tokens", "cache_creation_input_tokens",
 SHORT = {"input_tokens": "input", "cache_creation_input_tokens": "cache_w",
          "cache_read_input_tokens": "cache_r", "output_tokens": "output"}
 
-# Standard Claude Opus 4.x pricing, USD per million tokens (claude.com/pricing).
-# Cache writes are split 5-minute (1.25x input) vs 1-hour (2x input); the
-# transcript records the split under usage.cache_creation. NOTE: if the
-# 1M-context tier carries a long-context premium above 200k tokens, the true
-# cost is higher than this estimate (most turns here ran with a large context).
-RATES = {"input": 15.0, "cache_w_5m": 18.75, "cache_w_1h": 30.0,
+# Pricing, USD per million tokens (claude.com/pricing). Cache writes split
+# 5-minute (1.25x input) vs 1-hour (2x input); the transcript records the split
+# under usage.cache_creation. Costs are computed PER MODEL, because this project
+# was generated partly by Fable 5 (when available) and the rest by Opus 4.8.
+#
+# Opus 4.x rates are standard tier. NOTE: if the 1M-context tier carries a
+# long-context premium above 200k tokens, the true Opus cost is higher (most
+# turns ran with a large context).
+#
+# !! Fable 5 rates below are UNVERIFIED placeholders (set equal to Opus). Edit
+#    them if you have the real card; the Fable slice is small (~12% of output,
+#    ~4% of cache-read here) so the total is not very sensitive to them.
+_OPUS = {"input": 15.0, "cache_w_5m": 18.75, "cache_w_1h": 30.0,
          "cache_r": 1.50, "output": 75.0}
+RATES_BY_MODEL = {
+    "claude-opus-4-8": _OPUS,
+    "claude-fable-5":  dict(_OPUS),   # <-- UNVERIFIED placeholder; edit
+    "_default":        _OPUS,
+}
 
 
 def cost_usd(acc):
-    return (acc["input_tokens"] * RATES["input"]
-            + acc["cw_5m"] * RATES["cache_w_5m"]
-            + acc["cw_1h"] * RATES["cache_w_1h"]
-            + acc["cache_read_input_tokens"] * RATES["cache_r"]
-            + acc["output_tokens"] * RATES["output"]) / 1_000_000
+    """Sum cost over the per-model token breakdown stored in `acc`."""
+    total = 0.0
+    for mdl, m in acc["models"].items():
+        r = RATES_BY_MODEL.get(mdl, RATES_BY_MODEL["_default"])
+        total += (m["in"] * r["input"] + m["cw5m"] * r["cache_w_5m"]
+                  + m["cw1h"] * r["cache_w_1h"] + m["cr"] * r["cache_r"]
+                  + m["out"] * r["output"])
+    return total / 1_000_000
 
 
 def transcript_dir(cwd):
@@ -104,16 +119,26 @@ def commit_bounds(path):
 
 
 def zero():
-    return {k: 0 for k in FIELDS} | {"messages": 0, "cw_5m": 0, "cw_1h": 0}
+    return {k: 0 for k in FIELDS} | {"messages": 0, "cw_5m": 0, "cw_1h": 0,
+                                     "models": {}}
 
 
-def add(acc, u):
+def add(acc, u, model="?"):
     for k in FIELDS:
         acc[k] += u.get(k, 0) or 0
     cc = u.get("cache_creation") or {}
-    acc["cw_5m"] += cc.get("ephemeral_5m_input_tokens", 0) or 0
-    acc["cw_1h"] += cc.get("ephemeral_1h_input_tokens", 0) or 0
+    cw5m = cc.get("ephemeral_5m_input_tokens", 0) or 0
+    cw1h = cc.get("ephemeral_1h_input_tokens", 0) or 0
+    acc["cw_5m"] += cw5m
+    acc["cw_1h"] += cw1h
     acc["messages"] += 1
+    m = acc["models"].setdefault(model, {"in": 0, "cw5m": 0, "cw1h": 0,
+                                          "cr": 0, "out": 0})
+    m["in"] += u.get("input_tokens", 0) or 0
+    m["cw5m"] += cw5m
+    m["cw1h"] += cw1h
+    m["cr"] += u.get("cache_read_input_tokens", 0) or 0
+    m["out"] += u.get("output_tokens", 0) or 0
 
 
 def fmt(n):
@@ -153,9 +178,11 @@ def main():
                     help="break down by gitBranch")
     ap.add_argument("--by-commit", action="store_true",
                     help="break down by commit interval (work leading to each commit)")
+    ap.add_argument("--by-model", action="store_true",
+                    help="break down by model (opus-4-8 vs fable-5)")
     ap.add_argument("--path", help="restrict --by-commit to commits touching this path")
     ap.add_argument("--cost", action="store_true",
-                    help="add an estimated USD cost column (standard Opus rates; see RATES)")
+                    help="add an estimated USD cost column (per-model rates; see RATES_BY_MODEL)")
     ap.add_argument("--since", help="ISO timestamp lower bound (inclusive)")
     ap.add_argument("--until", help="ISO timestamp upper bound (inclusive)")
     args = ap.parse_args()
@@ -166,9 +193,10 @@ def main():
     files = pick_files(args)
     total = zero()
     by_branch = defaultdict(zero)
+    by_model = defaultdict(zero)
     span = [None, None]
 
-    # for --by-commit: collect (epoch, usage), bucket after the pass
+    # for --by-commit: collect (epoch, usage, model), bucket after the pass
     bounds = commit_bounds(args.path) if args.by_commit else []
     timed = []
 
@@ -181,22 +209,39 @@ def main():
         if ts:
             span[0] = ts if span[0] is None else min(span[0], ts)
             span[1] = ts if span[1] is None else max(span[1], ts)
-        add(total, u)
+        model = d.get("message", {}).get("model", "?")
+        add(total, u, model)
         if args.by_branch:
-            add(by_branch[d.get("gitBranch") or "(none)"], u)
+            add(by_branch[d.get("gitBranch") or "(none)"], u, model)
+        if args.by_model:
+            add(by_model[model], u, model)
         if args.by_commit and ts:
-            timed.append((iso_to_epoch(ts), u))
+            timed.append((iso_to_epoch(ts), u, model))
+
+    if args.by_model:
+        w = max([24] + [len(m) for m in by_model])
+        header = header_line(w, "model")
+        print(f"transcripts: {', '.join(os.path.basename(f) for f in files)}")
+        if span[0]:
+            print(f"time span:   {span[0]}  ..  {span[1]}")
+        print(header)
+        print("-" * len(header))
+        for m in sorted(by_model, key=lambda k: -by_model[k]["output_tokens"]):
+            print_row(m, by_model[m], w)
+        print("-" * len(header))
+        print_row("TOTAL", total, w)
+        return
 
     if args.by_commit:
-        timed.sort()
+        timed.sort(key=lambda t: t[0])
         labels = [s[:48] for _, s in bounds] + ["(after last commit)"]
         edges = [e for e, _ in bounds] + [float("inf")]
         buckets = [zero() for _ in edges]
         prev = 0.0
         for i, edge in enumerate(edges):
-            for ep, u in timed:
+            for ep, u, mdl in timed:
                 if prev < ep <= edge:
-                    add(buckets[i], u)
+                    add(buckets[i], u, mdl)
             prev = edge
         w = max([24] + [len(l) for l in labels])
         header = header_line(w, "work leading to commit")

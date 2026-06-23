@@ -194,9 +194,12 @@ python3 isabelle/token-usage.py --by-commit --path isabelle/
 ```
 
 which buckets each agent turn under the commit it preceded (i.e. the work
-leading up to that theory's commit). Adding `--cost` appends the USD estimate
-(standard Claude Opus 4.x rates: \$15 / \$75 per M input / output tokens,
-\$1.50 per M cache-read, cache-writes at the 5-min/1-hour split).
+leading up to that theory's commit). Adding `--cost` appends a USD estimate.
+Costs are computed **per model**: the transcript records the model on each
+turn, and this project was generated partly by **Fable 5** (when available) and
+the rest by **Opus 4.8 (1M context)**. Opus 4.x rates are standard tier
+(\$15 / \$75 per M input / output, \$1.50 per M cache-read, cache-writes at the
+5-min/1-hour split); Fable 5's published rates are not used here (see below).
 
 | Theory | Lines | Agent turns | Output tok | Billable input † | Est. cost ‖ | Check time |
 |---|---|---|---|---|---|---|
@@ -230,24 +233,45 @@ leading up to that theory's commit). Adding `--cost` appends the USD estimate
 > stack overflow (the `finding2_backpressure_channel` witness run) sits inside
 > the `DataDiodeImpl` bucket.
 >
-> ‖ **Cost is an estimate at standard Opus rates** (`token-usage.py --cost`),
-> and is dominated by *cache reads*, not generation — see the structure below.
-> If the 1M-context tier carries a long-context premium above 200 k tokens
-> (most turns here ran with a large context), the true cost is higher.
+> ‖ **Cost is an estimate** (`token-usage.py --cost`), dominated by *cache
+> reads*, not generation — see the structure below. The per-theory column
+> prices each theory's bucket at the model that produced it; since those
+> buckets were almost entirely Opus, the figures are effectively Opus-rate. If
+> the 1M-context tier carries a long-context premium above 200 k tokens (most
+> turns ran with a large context), the true Opus cost is higher.
 >
 > *Caveat on attribution:* turns are bucketed by the commit they preceded, so
 > doc/refactor commits and the long first-session tail blur the boundaries;
 > treat the per-theory split as ±1 commit, not exact.
 
-**Whole-project cost and where it goes.** Across all ~1,130 turns the run cost
-**≈ \$1,080** (standard rates). The striking part is the *structure*, not the
-total:
+**Whole-project cost, split by model.** Two models did the work
+(`token-usage.py --by-model --cost`): Opus 4.8 generated ~1,030 turns (1.80 M
+output, 467 M cache-read) and Fable 5 ~120 turns (0.58 M output, 18 M
+cache-read) — Opus did **~97 % of generated output and ~96 % of cache-reads**.
+
+| Model | Turns | Output | Cache-read | Cost |
+|---|---|---|---|---|
+| Opus 4.8 (standard rates) | ~1,030 | ~1.80 M | ~467 M | **≈ \$1,005** |
+| Fable 5 (rate unknown — bracketed) | ~120 | ~0.58 M | ~18 M | **\$6 – \$90** |
+
+I do not have an authoritative Fable 5 price card, so the Fable slice is
+bracketed by pricing tier: **≈ \$90** if Fable is billed like Opus,
+**≈ \$18** at Sonnet-like rates (\$3 / \$15, cr \$0.30), **≈ \$6** at
+Haiku-like rates (\$1 / \$5, cr \$0.10). The placeholder in
+[`token-usage.py`](token-usage.py) (`RATES_BY_MODEL`) sets Fable = Opus; edit
+it with the real card to firm up the number.
+
+**Re-estimated total: ≈ \$1,010 – \$1,095.** Splitting by model barely moves
+it, precisely *because* Opus carried the bulk; the Opus floor (~\$1,005) is the
+dominant term and Fable adds at most ~8 %.
+
+**Where the dollars go is the real finding** (all-models view):
 
 | Component | Tokens | Cost | Share |
 |---|---|---|---|
-| Cache read (context replayed each turn) | ~480 M | ~\$720 | **66 %** |
-| Cache write | ~6.2 M | ~\$185 | 17 % |
-| Output (text actually generated) | ~2.3 M | ~\$176 | 16 % |
+| Cache read (context replayed each turn) | ~485 M | ~\$725 | **~66 %** |
+| Cache write | ~6.2 M | ~\$185 | ~17 % |
+| Output (text actually generated) | ~2.4 M | ~\$178 | ~16 % |
 | Input (uncached) | ~0.1 M | ~\$2 | <1 % |
 
 So **two-thirds of the dollar cost is paying to re-read the growing
@@ -258,8 +282,11 @@ The genuinely proof-bearing theories are cheap (\$24–\$81 each); the two
 cost centres are *long sessions* (cache-read multiplier) and the *C1
 AutoCorres trial* (~\$224 across its commits — toolchain debugging, again not
 proof difficulty). Practical lesson for the report: for cost, **session length
-and context hygiene dominate**; compacting or splitting sessions would have cut
-the bill far more than any proof-side optimisation.
+and context hygiene dominate** — far more than model choice or any proof-side
+optimisation; compacting or splitting sessions would have cut the bill most.
+
+> Note: these totals creep upward as the session itself continues (each turn
+> adds cache-reads), so treat them as "≈" snapshots, not fixed figures.
 
 ### 6.2 Faithfulness cost: abstract vs implementation, same property
 
