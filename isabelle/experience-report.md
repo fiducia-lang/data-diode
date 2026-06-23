@@ -172,46 +172,65 @@ time spent:
 
 ---
 
-## 6. Statistics to collect (required, not yet ready)
+## 6. Statistics (measured where possible)
 
-Two measurements would turn this from a narrative into an evidenced experience
-report. Both are deferred until the data is available; the tables below are
-placeholders to fill in.
+Two measurements turn this from a narrative into an evidenced report. The first
+(§6.1, per-theory construction cost) is now **measured** from the session
+transcripts via [`token-usage.py`](token-usage.py); the second (§6.2, the
+controlled abstract-vs-implementation comparison) still needs a manual pass and
+its cells remain placeholders.
 
 ### 6.1 Per-theory construction cost
 
 The §4 claim — "proof checking is cheap; *construction iteration* is the real
-cost" — is currently qualitative. To quantify it, recover from the session
-logs, per theory: the number of build-iterate cycles, the wall-clock
-construction time, and the token spend (and, if separable, how much went to
-proof-method trial-and-error vs modelling). Checking time is already known.
+cost" — is now quantified. The live agent has no token counter, but Claude Code
+persists every turn's `usage` block (with a UTC timestamp and the git branch) to
+a session transcript, so the cost is recoverable *after* the fact. The script
+[`token-usage.py`](token-usage.py) aggregates it; the per-theory figures below
+come from
 
-| Theory | Lines | Build-iterate cycles | Construction time | Tokens | Check time |
+```bash
+python3 isabelle/token-usage.py --by-commit --path isabelle/
+```
+
+which buckets each agent turn under the commit it preceded (i.e. the work
+leading up to that theory's commit).
+
+| Theory | Lines | Agent turns | Output tok | Billable input † | Check time |
 |---|---|---|---|---|---|
-| `DataDiode.thy` | 478 | _TBD_ | _TBD_ | _TBD_ | ~2 s (session) |
-| `DataDiodeImpl.thy` | 891 | _TBD_ | _TBD_ | _TBD_ | ~2 s (session) |
-| `DataDiodeDMA.thy` | 267 | _TBD_ | _TBD_ | _TBD_ | ~2 s (session) |
-| `DataDiodeLive.thy` | 307 | _TBD_ | _TBD_ | _TBD_ | ~2 s (session) |
-| `unity/DataDiodeUNITY.thy` | 133 | _TBD_ | _TBD_ | _TBD_ | one-off `HOL-UNITY` build |
-| `EthForward.thy` | 423 | 4 (3 failed) † | _TBD_ | _not introspectable_ | ~2 s (session) |
+| `DataDiode.thy` (abstract) | 478 | 51 | 220 k | 3.5 M | ~2 s (session) |
+| `DataDiodeImpl.thy` (impl) | 891 | 67 | 359 k | 14.4 M | ~2 s (session) |
+| `DataDiodeDMA.thy` (DMA) | 267 | 49 | 115 k | 9.0 M | ~2 s (session) |
+| `DataDiodeLive.thy` (liveness) | 307 | 50 | 137 k | 12.3 M | ~2 s (session) |
+| `unity/DataDiodeUNITY.thy` ‡ | 133 | 80 | 133 k | 24.1 M | one-off `HOL-UNITY` build |
+| `EthForward.thy` (Part VI) | 423 | 111 | 253 k | 33.8 M | ~2 s (session) |
 
-> † `EthForward.thy` is the only row observed directly (this session): 4 build
-> invocations, 3 failing. Notably **all three failures were `text`-antiquotation
-> or reserved-name issues** (`\<^const>`/`\<^locale>` referencing a yet-undefined
-> name; the reserved identifier `is_`), **none a proof-method failure** — the
-> proofs themselves checked on the first attempt. That asymmetry (surface/syntax
-> iteration dominating, proof iteration near-zero) is itself a finding worth the
-> report.
+> † **Billable input is cache-dominated and tracks context size, not work.**
+> It is ~99% `cache_read` — the conversation context replayed on every turn —
+> so it balloons late in long sessions and is *not* a per-theory effort measure.
+> **Output tokens** (text the model generated) is the better proxy for work; use
+> the input columns only for cost accounting. (Whole-session totals: ~1,100
+> turns, ~2.3 M output, ~480 M billable input — the cache-read multiplier is the
+> headline cost fact, not the proof content.)
 >
-> Source for the rest: per-session transcript / build logs. Two caveats on why
-> the cells are blank: (a) **token spend is not introspectable** from inside the
-> agent — there is no counter exposed, so per-theory tokens must be recovered
-> from external session/billing logs, not from the model; (b) theories 1–5 and
-> the `cparser` trial were built in an **earlier session**, available here only
-> as a compaction summary, not at per-theory granularity. Note also the known
-> outlier — the ~3-min Isabelle/ML stack overflow elaborating
-> `finding2_backpressure_channel` — so the distribution, not just the total, is
-> the interesting part.
+> ‡ The UNITY row also includes the "document the formalisation boundary" work
+> committed alongside it, so its turn count over-counts the theory itself.
+>
+> Two more grounded observations. **(a)** The `EthForward.thy` build loop was
+> observed directly this session: 4 `isabelle build` invocations, 3 failing —
+> and **all three failures were `text`-antiquotation or reserved-name issues**
+> (`\<^const>`/`\<^locale>` on a yet-undefined name; the reserved identifier
+> `is_`), **none a proof-method failure**. The proofs checked on the first
+> attempt; surface/syntax iteration dominated. **(b)** The `cparser`/C1 trial
+> (three commits, not a `.thy` row here) cost ~323 k output over ~245 turns —
+> the most expensive single sub-task, reflecting the l4v/AutoCorres-on-Isabelle2025
+> debugging, not proof difficulty. The known outlier of a ~3-min Isabelle/ML
+> stack overflow (the `finding2_backpressure_channel` witness run) sits inside
+> the `DataDiodeImpl` bucket.
+>
+> *Caveat on attribution:* turns are bucketed by the commit they preceded, so
+> doc/refactor commits and the long first-session tail blur the boundaries;
+> treat the per-theory split as ±1 commit, not exact.
 
 ### 6.2 Faithfulness cost: abstract vs implementation, same property
 
