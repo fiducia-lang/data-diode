@@ -172,7 +172,53 @@ time spent:
 
 ---
 
-*To extend this into a full report: add the token/iteration counts per theory
-if recoverable from session logs, and a side-by-side of the abstract-model
-proof vs the implementation-model proof of the "same" property to quantify the
-faithfulness cost.*
+## 6. Statistics to collect (required, not yet ready)
+
+Two measurements would turn this from a narrative into an evidenced experience
+report. Both are deferred until the data is available; the tables below are
+placeholders to fill in.
+
+### 6.1 Per-theory construction cost
+
+The §4 claim — "proof checking is cheap; *construction iteration* is the real
+cost" — is currently qualitative. To quantify it, recover from the session
+logs, per theory: the number of build-iterate cycles, the wall-clock
+construction time, and the token spend (and, if separable, how much went to
+proof-method trial-and-error vs modelling). Checking time is already known.
+
+| Theory | Lines | Build-iterate cycles | Construction time | Tokens | Check time |
+|---|---|---|---|---|---|
+| `DataDiode.thy` | 478 | _TBD_ | _TBD_ | _TBD_ | ~2 s (session) |
+| `DataDiodeImpl.thy` | 891 | _TBD_ | _TBD_ | _TBD_ | ~2 s (session) |
+| `DataDiodeDMA.thy` | 267 | _TBD_ | _TBD_ | _TBD_ | ~2 s (session) |
+| `DataDiodeLive.thy` | 307 | _TBD_ | _TBD_ | _TBD_ | ~2 s (session) |
+| `unity/DataDiodeUNITY.thy` | 133 | _TBD_ | _TBD_ | _TBD_ | one-off `HOL-UNITY` build |
+| `EthForward.thy` | 423 | _TBD_ | _TBD_ | _TBD_ | ~2 s (session) |
+
+> Source: per-session transcript / build logs. Note the known outlier — the
+> ~3-min Isabelle/ML stack overflow elaborating `finding2_backpressure_channel`
+> — so the distribution, not just the total, is the interesting part.
+
+### 6.2 Faithfulness cost: abstract vs implementation, same property
+
+The headline of §5 ("faithfulness reveals what abstraction hides") deserves a
+controlled comparison: take *one* property proved in both `DataDiode.thy`
+(abstract) and `DataDiodeImpl.thy` (implementation) — the
+secrecy/noninterference statement is the natural candidate — and put the two
+proofs side by side. This isolates the cost of dropping to the faithful model
+from the cost of the property itself.
+
+| | Abstract (`DataDiode`) | Implementation (`DataDiodeImpl`) |
+|---|---|---|
+| Property compared | noninterference (all traces) | noninterference modulo occupancy |
+| State modelled | one-slot `pkt option` | 1024-slot rings, `{len, flags, bytes}` |
+| Proof lines for that property | _TBD_ | _TBD_ |
+| Supporting lemmas needed | _TBD_ | _TBD_ |
+| Construction iterations | _TBD_ | _TBD_ |
+| What the faithful version additionally surfaced | (nothing — abstracted away) | the backpressure channel; occupancy hypothesis is *necessary* (Finding 2) |
+
+> The qualitative result is already in hand: the abstract proof states clean
+> noninterference, while the faithful proof can only state it *modulo
+> occupancy* and exhibits a counterexample to the unconditional version. The
+> missing piece is the quantitative cost (lines / lemmas / iterations) of that
+> honesty.
