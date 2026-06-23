@@ -11,6 +11,7 @@ session DataDiode = HOL +
     DataDiodeImpl
     DataDiodeDMA
     DataDiodeLive
+    EthForward
 
 session DataDiodeUNITY in "unity" = "HOL-UNITY" +
   description "
