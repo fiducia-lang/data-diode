@@ -1,6 +1,6 @@
 # Isabelle/HOL Models of the Data Diode
 
-Five Isabelle/HOL theories about the data diode application (issue #13):
+Six Isabelle/HOL theories about the data diode application (issue #13):
 
 1. [`DataDiode.thy`](DataDiode.thy) — an **abstract** inductive-trace model
    (Part I below). It is built mirroring the UPPAAL timed-automata model in
@@ -29,8 +29,16 @@ Five Isabelle/HOL theories about the data diode application (issue #13):
    library's `leadsTo` (◇, eventually) and `Always` (□, invariant) operators
    instead of the hand-rolled measures of Part IV (Part V below). Separate
    session (parent `HOL-UNITY`).
+6. [`EthForward.thy`](EthForward.thy) — an **end-to-end functional-correctness**
+   model that finally brings `eth.c` *inside* the model (Part VI below). Where
+   Parts II–V treat the drivers as an untrusted adversary, this theory models
+   their forwarding path — `handle_rx` and the `INPUT_CH`/`send_frame` handler —
+   and proves that a frame received at `eth_outer`'s public NIC is transmitted
+   by `eth_inner`'s private NIC with its payload unchanged (modulo the 4-byte
+   FCS the NIC strips). The two drivers share one proof via a locale; the diode
+   hop is reused verbatim from Part II.
 
-Theories 1–4 form the `DataDiode` session (parent `HOL`, no AFP deps); the
+Theories 1–4 and 6 form the `DataDiode` session (parent `HOL`, no AFP deps); the
 UNITY theory is a second session `DataDiodeUNITY` (parent `HOL-UNITY`). Check
 them with
 
@@ -55,18 +63,23 @@ few minutes. On macOS the binary lives at
 | `DataDiodeDMA.thy` | 267 | device-DMA model + proofs (Part III) |
 | `DataDiodeLive.thy` | 307 | termination / deadlock / liveness (Part IV) |
 | `unity/DataDiodeUNITY.thy` | 133 | UNITY `leadsTo`/`Always` reformulation (Part V) |
-| **Total proof (`.thy`)** | **2,076** | ~20% of which is blank lines and `text`/`section` documentation |
+| `EthForward.thy` | 423 | end-to-end forwarding correctness, `eth.c` in scope (Part VI) |
+| **Total proof (`.thy`)** | **2,499** | ~25% of which is blank lines and `text`/`section` documentation |
 
 **Source covered.** The proofs model `ddiode.c` (141 lines — the
 `OUTER_OUTPUT_CH` drain loop, ~35 lines, plus init/notified scaffolding and
 the commented-out `INNER_INPUT_CH` branch), `include/util.h` (34 lines — the
 channel-buffer layout) and `datadiode.system` (136 lines — all PDs, mappings
-and channels). `eth.c` (583 lines) was *read* to confirm the buffer protocol
-and the DMA programming, but is **not** modelled — it is the untrusted
-adversary.
+and channels). For Parts II–V, `eth.c` (583 lines) was *read* to confirm the
+buffer protocol and the DMA programming, but is **not** modelled — it is the
+untrusted adversary. **Part VI changes that**: it models `eth.c`'s
+*forwarding* path — `handle_rx`'s pass-through copy, the `INPUT_CH` handler and
+`send_frame`'s ring arithmetic (~120 lines of `eth.c`, both driver roles) — for
+a functional-correctness (not confidentiality) property, with the NIC's DMA as
+a trusted oracle.
 
 **Verification cost.** Proof *checking* is exact and fast: `isabelle build`
-completes in **~2 seconds** (≈6 s CPU) for the four-theory `DataDiode` session
+completes in **~2 seconds** (≈6 s CPU) for the five-theory `DataDiode` session
 (the UNITY theory adds a one-off `HOL-UNITY` build). Construction
 was a handful of build-iterate cycles per theory; the slow (~3 min) failed
 builds in the history were an Isabelle/ML stack overflow elaborating one
@@ -467,9 +480,83 @@ now a *visible hypothesis* rather than a caveat. The library buys the language
 (◇, □) and the fairness plumbing; it does not remove the obligation that the
 scheduler let the diode outpace the producer.
 
+# Part VI: end-to-end forwarding correctness (`eth.c` in scope)
+
+[`EthForward.thy`](EthForward.thy) answers a question Parts II–V deliberately
+set aside: *does the diode actually forward traffic correctly, end to end?*
+Those parts proved **confidentiality** with the drivers untrusted; correctness
+of the forwarding itself needs the drivers **in** the model. So this theory
+models `eth.c`'s forwarding path and proves a **functional-correctness**
+property:
+
+> a frame received at `eth_outer`'s public NIC is transmitted by `eth_inner`'s
+> private NIC with its payload unchanged — the first `length − 4` bytes
+> (the receiving NIC strips the 4-byte FCS) are copied through verbatim.
+
+## The data path (three protection domains)
+
+Read off `eth.c` and `datadiode.system`:
+
+1. **`eth_outer.handle_rx`** (NIC IRQ): a `pass_through` frame in the receive
+   ring is copied into the channel buffer `eth_outer_output` with
+   `data_length := rbd[i].data_length − 4`, flagged ready, diode notified.
+2. **`ddiode`** (`OUTER_OUTPUT_CH`): drains `eth_outer_output` into
+   `eth_inner_input` verbatim — reused **unchanged** from Part II
+   (`diode_forwards_verbatim`, repackaged as `diode_delivers`).
+3. **`eth_inner`** (`INPUT_CH`): drains `eth_inner_input`, each ready slot
+   handed to `send_frame`, which copies the payload verbatim into the transmit
+   ring and kicks the DMA.
+
+## What is shared, and why that is the point
+
+The two driver handlers (`handle_rx`'s forward branch and the
+`INPUT_CH`/`send_frame` loop) have the *same shape*: walk a source ring; for
+each ready source slot whose destination is free, copy the payload and advance
+both indices; on a full destination, drop the frame (the "no space in channel
+buffer" / "ran out of tx buffers" paths). That shape is captured **once** in a
+locale `ring_forwarder`, parameterised by the per-role *ready*/*full*
+predicates, the length map (`λn. n−4` for the FCS-stripping outer hop, identity
+for the inner hop), and the slot constructors. Its lemma `gloop_forwards` — every
+destination slot the loop writes is a payload-prefix copy of some source slot
+that was ready — is proved one time and **interpreted twice**:
+
+| PD | interpretation | source → dest | length map |
+|---|---|---|---|
+| `eth_outer` | `outer.gloop` | receive ring → `eth_outer_output` | `λn. n − 4` (FCS) |
+| `eth_inner` | `inner.gloop` | `eth_inner_input` → transmit ring | identity |
+
+| Theorem | Meaning |
+|---|---|
+| `eth_outer_forwards` | every `eth_outer_output` slot the handler writes carries the first `len−4` bytes of a frame the public NIC delivered |
+| `diode_delivers` | the diode hop is verbatim (reused from Part II) |
+| `eth_inner_forwards` | every transmit slot the handler writes carries, verbatim, the payload of a channel slot the diode flagged |
+| `end_to_end_forwarding` | the three hops compose: `delivers rx ch (len−4)` ∘ `delivers ch inn (len ch)` ∘ `delivers inn tx (len inn)` ⟹ `delivers rx tx (len−4)` |
+| `pipeline_forwarding` | the same on the actual three models, with the SDF wiring and two per-buffer freshness side-conditions made explicit, threading the three slot witnesses by hand |
+
+## The point of the baseline
+
+The property is *shallow* — "the bytes are copied unchanged" — yet a faithful
+raw-Isabelle proof still costs: three hand-written state machines, a locale
+engineered to share the drain-loop proof across the two structurally identical
+drivers, and a hand-threaded composition (`pipeline_forwarding`) that names the
+three slot witnesses (`p` on the public NIC, `jc` in the channel, `ji` in the
+inner input) and the two freshness conditions explicitly. This is the
+raw-Isabelle cost that the Fiducia **Duet** pipeline targets: from a single
+CoreFi description of `eth.c`'s channel behaviour, both driver models *and*
+their composition come by construction, and a payload-preservation property of
+this shape is exactly what a data-independence / view-type argument discharges
+structurally. Part VI is the "before" picture for that comparison.
+
+**Boundary.** Only the *forwarding* path of `eth.c` is modelled; the protocol
+machinery (ARP/ICMP reply construction, checksums) and the hardware MMIO/DMA
+that [`cparser/README.md`](cparser/README.md) shows is un-auto-formalisable
+remain out of scope. The NIC's DMA is here a **trusted oracle** (it produces
+receive-ring contents, consumes transmit-ring contents); contrast Part III,
+where the same DMA is the adversary.
+
 # Challenges, critiques, and responses
 
-A recurring theme across Parts I–V: **what is grounded in the C + SDF, and
+A recurring theme across Parts I–VI: **what is grounded in the C + SDF, and
 what comes from outside them.** The models verify `ddiode.c` and the SDF, but
 several load-bearing facts live *below the surface text*. Each challenge below
 is paired with our response: ✅ addressed (with a pointer to the proof), 🟡
@@ -594,11 +681,11 @@ without one, the transcription cost recurs every time.
 
 ## Comparison of the Isabelle models
 
-| | `DataDiode` (abstract) | `DataDiodeImpl` (implementation) | `DataDiodeDMA` (device DMA) | `DataDiodeLive` / `…UNITY` (progress) |
-|---|---|---|---|---|
-| Source of truth | UPPAAL model | `ddiode.c` + `datadiode.system` | `datadiode.system` + seL4 DMA model | `ddiode.c` loop (abstracted to backlog) |
-| Buffers | one-slot `pkt option` | 1024-slot rings, `{len, flags, bytes}` | flat physical memory | backlog count (`nat`) |
-| Drivers | benign, fixed protocol | adversarial, confined to mappings | adversarial, DMA confined only by `C` | drain vs. fill actions |
-| Kind of property | safety | safety | safety | **liveness / termination** |
-| Headline | secrecy holds for all traces | confidentiality holds (modulo occupancy) | confidentiality **iff** DMA confined | loop halts; ◇-drained **iff** producer bounded |
-| Trusted base | whole model | `ddiode.c` + SDF + capabilities | `ddiode.c` + SDF + **SMMU** | + **scheduler fairness/rate** |
+| | `DataDiode` (abstract) | `DataDiodeImpl` (implementation) | `DataDiodeDMA` (device DMA) | `DataDiodeLive` / `…UNITY` (progress) | `EthForward` (forwarding) |
+|---|---|---|---|---|---|
+| Source of truth | UPPAAL model | `ddiode.c` + `datadiode.system` | `datadiode.system` + seL4 DMA model | `ddiode.c` loop (abstracted to backlog) | `eth.c` forward path + `ddiode.c` + SDF |
+| Buffers | one-slot `pkt option` | 1024-slot rings, `{len, flags, bytes}` | flat physical memory | backlog count (`nat`) | NIC rings + channel rings, `{len, flags, bytes}` |
+| Drivers | benign, fixed protocol | adversarial, confined to mappings | adversarial, DMA confined only by `C` | drain vs. fill actions | **modelled** (forwarding path) |
+| Kind of property | safety | safety | safety | **liveness / termination** | **functional correctness** |
+| Headline | secrecy holds for all traces | confidentiality holds (modulo occupancy) | confidentiality **iff** DMA confined | loop halts; ◇-drained **iff** producer bounded | payload delivered verbatim (minus FCS) end-to-end |
+| Trusted base | whole model | `ddiode.c` + SDF + capabilities | `ddiode.c` + SDF + **SMMU** | + **scheduler fairness/rate** | `eth.c` + `ddiode.c` + SDF + **NIC/DMA oracle** |
