@@ -105,6 +105,21 @@ make clean
 make build
 ```
 
+# Traffic source
+
+The three protection domains — `eth_outer` (Low), `ddiode`, `eth_inner`
+(High) — are driven by **real network traffic** from two emulated
+QEMU virtio-net devices (data-diode#4); there is no in-guest traffic
+simulator. `eth_outer`/`eth_inner` each bind their own NIC through the
+self-contained `virtio_net.c` driver, and `host/inject.py` sends frames
+into the outer NIC and observes the inner NIC from the host:
+
+- foreign-destination frames injected on `eth_outer` are forwarded across
+  the diode and emerge on `eth_inner`;
+- ARP/ICMP-echo addressed to `eth_outer` are answered locally;
+- a frame injected on the inner NIC never reaches the outer NIC — the
+  diode's one-way property.
+
 # Run
 ```
 make run

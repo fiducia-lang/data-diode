@@ -6,12 +6,6 @@
     <memory_region name="eth_inner_output" size="0x200_000" page_size="0x200_000" />
     <memory_region name="eth_inner_input" size="0x200_000" page_size="0x200_000" />
 
-    <memory_region name="ring_buffer_inner" size="0x1_000" />
-    <memory_region name="ring_buffer_outer" size="0x1000" />
-
-    <memory_region name="packet_buffer_inner" size="0x200_000" page_size="0x200_000" />
-    <memory_region name="packet_buffer_outer" size="0x200_000" page_size="0x200_000" />
-
     <!-- There are  11 GPTs in total.
         6 GPTs are in the AMDA subsyste, and there are another 5 GPTs in the
         LSIO subsystem.
@@ -39,6 +33,14 @@
 
     <memory_region name="eth_clk" size="0x1_000" phys_addr="0x5b200000" />
 
+    <!-- virtio-net: one 4 KiB window page (0xa003000) covers the mmio
+         slots where QEMU places the two -device virtio-net-device NICs;
+         each eth PD binds a different one. Per-PD DMA regions hold the
+         virtqueues + buffers (tool-placed, paddr patched). -->
+    <memory_region name="virtio_window" size="0x1_000" phys_addr="0xa003000" />
+    <memory_region name="outer_dma" size="0x200_000" page_size="0x200_000" />
+    <memory_region name="inner_dma" size="0x200_000" page_size="0x200_000" />
+
 <!--
     <protection_domain name="gpt" priority="254">
         <program_image path="gpt.elf" />
@@ -52,18 +54,19 @@
     <!-- The ourter ethernet received data from public (untrusted) resources   -->
     <protection_domain name="eth_outer" priority="99" budget="1_000" period="100_000">
         <program_image path="eth.elf" />
-        <map mr="ring_buffer_outer" vaddr="0x3_000_000" perms="rw" cached="false" setvar_vaddr="ring_buffer_vaddr" />
-        <map mr="packet_buffer_outer" vaddr="0x2_400_000" perms="rw" cached="true" setvar_vaddr="packet_buffer_vaddr" />
         <map mr="eth0" vaddr="0x2_000_000" perms="rw" cached="false"/>
         <map mr="eth_clk" vaddr="0x2_200_000" perms="rw" cached="false"/>
+
+        <!-- virtio-net replaces the ENET DMA rings/buffers. -->
+        <map mr="virtio_window" vaddr="0x2_400_000" perms="rw" cached="false" setvar_vaddr="vwin_vaddr" />
+        <map mr="outer_dma" vaddr="0x3_000_000" perms="rw" cached="false" setvar_vaddr="dma_vaddr" />
 
         <map mr="eth_outer_output" vaddr="0x3_600_000" perms="rw" setvar_vaddr="output_buffer_vaddr" />
         <map mr="eth_outer_input" vaddr="0x3_a00_000" perms="rw" setvar_vaddr="input_buffer_vaddr" />
 
-        <irq irq="159" id="3" />  <!-- ethernet interrupt -->
+        <irq irq="79" id="3" />  <!-- virtio-net interrupt (mmio slot 31) -->
 
-        <setvar symbol="ring_buffer_paddr" region_paddr="ring_buffer_outer" />
-        <setvar symbol="packet_buffer_paddr" region_paddr="packet_buffer_outer" />
+        <setvar symbol="dma_paddr" region_paddr="outer_dma" />
     </protection_domain>
 
     <protection_domain name="ddiode" priority="100">
@@ -76,33 +79,19 @@
     <!-- The inner ethernet sends data to internal devives but no data path should be allowed outwords only -->
     <protection_domain name="eth_inner" priority="199">
         <program_image path="eth.elf" />
-        <map mr="ring_buffer_inner" vaddr="0x3000000" perms="rw" cached="false" setvar_vaddr="ring_buffer_vaddr" />
-        <map mr="packet_buffer_inner" vaddr="0x2400000" perms="rw" cached="true" setvar_vaddr="packet_buffer_vaddr" />
         <map mr="eth1" vaddr="0x2000000" perms="rw" cached="false" />
         <map mr="eth_clk" vaddr="0x2200000" perms="rw" cached="false" />
+
+        <!-- virtio-net replaces the ENET DMA rings/buffers. -->
+        <map mr="virtio_window" vaddr="0x2400000" perms="rw" cached="false" setvar_vaddr="vwin_vaddr" />
+        <map mr="inner_dma" vaddr="0x3000000" perms="rw" cached="false" setvar_vaddr="dma_vaddr" />
 
         <map mr="eth_inner_output" vaddr="0x3600000" perms="rw" setvar_vaddr="output_buffer_vaddr" />
         <map mr="eth_inner_input" vaddr="0x3a00000" perms="rw" setvar_vaddr="input_buffer_vaddr" />
 
-        <irq irq="155" id="3" />
+        <irq irq="78" id="3" />  <!-- virtio-net interrupt (mmio slot 30) -->
 
-        <setvar symbol="ring_buffer_paddr" region_paddr="ring_buffer_inner" />
-        <setvar symbol="packet_buffer_paddr" region_paddr="packet_buffer_inner" />
-    </protection_domain>
-
-    <!-- Network traffic simulator for testing the data diode -->
-    <protection_domain name="simulate" priority="50">
-        <program_image path="simulate.elf" />
-
-        <!-- Shared memory for sending packets to outer ethernet INPUT_CH -->
-        <map mr="eth_outer_input" vaddr="0x3_a00_000" perms="rw" setvar_vaddr="output_buffer_vaddr" />
-
-        <!-- Direct access to outer ethernet hardware buffers for RX simulation -->
-        <map mr="ring_buffer_outer" vaddr="0x3_000_000" perms="rw" cached="false" setvar_vaddr="ring_buffer_vaddr" />
-        <map mr="packet_buffer_outer" vaddr="0x2_400_000" perms="rw" cached="true" setvar_vaddr="packet_buffer_vaddr" />
-
-        <setvar symbol="ring_buffer_paddr" region_paddr="ring_buffer_outer" />
-        <setvar symbol="packet_buffer_paddr" region_paddr="packet_buffer_outer" />
+        <setvar symbol="dma_paddr" region_paddr="inner_dma" />
     </protection_domain>
 
 <!--
@@ -120,18 +109,6 @@
     <channel>
         <end pd="eth_inner" id="2" />
         <end pd="ddiode" id="2" />
-    </channel>
-
-    <!-- Channel for simulate to send packets to outer ethernet INPUT_CH -->
-    <channel>
-        <end pd="simulate" id="1" />
-        <end pd="eth_outer" id="2" />
-    </channel>
-
-    <!-- Channel for simulate to trigger outer ethernet IRQ simulation -->
-    <channel>
-        <end pd="simulate" id="2" />
-        <end pd="eth_outer" id="4" />
     </channel>
 
 </system>

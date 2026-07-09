@@ -29,14 +29,14 @@ AS := $(TOOLCHAIN)-as
 MICROKIT_TOOL ?= $(MICROKIT_SDK)/bin/microkit
 
 UTIL_OBJS := util.o
-ETH_OBJS := $(UTIL_OBJS) eth.o ethtype.o
+ETH_OBJS := $(UTIL_OBJS) eth.o ethtype.o virtio_net.o
 DataDIODE_OBJS := $(UTIL_OBJS) ddiode.o
 # GPT_OBJS := $(UTIL_OBJS) gpt.o
-SIMULATE_OBJS := $(UTIL_OBJS) simulate.o ethtype.o
+
 
 BOARD_DIR := $(MICROKIT_SDK)/board/$(BOARD)/$(MICROKIT_CONFIG)
 
-IMAGES_DATADIODE := eth.elf ddiode.elf simulate.elf #gpt.elf
+IMAGES_DATADIODE := eth.elf ddiode.elf
 
 # Note that these warnings being disabled is to avoid compilation errors while in the middle of completing each exercise part
 CFLAGS := -mcpu=$(CPU) -mstrict-align -nostdlib -ffreestanding -g -Wall -Wno-array-bounds -Wno-unused-variable -Wno-unused-function -Werror -I$(BOARD_DIR)/include -Ivmm/src/util -Iinclude -DBOARD_$(BOARD)
@@ -59,8 +59,12 @@ run: $(IMAGE_FILE)
 		-device loader,file=$(IMAGE_FILE),addr=0x70000000,cpu-num=0 \
 		-m size=2G \
 		-nographic \
-		-netdev user,id=mynet0 \
-		-device virtio-net-device,netdev=mynet0,mac=52:55:00:d1:55:01
+		-global virtio-mmio.force-legacy=false \
+		-device virtio-net-device,netdev=o,mac=52:54:00:00:00:01 \
+		-netdev dgram,id=o,local.type=inet,local.host=127.0.0.1,local.port=5010,remote.type=inet,remote.host=127.0.0.1,remote.port=5011 \
+		-device virtio-net-device,netdev=i,mac=52:54:00:00:00:02 \
+		-netdev dgram,id=i,local.type=inet,local.host=127.0.0.1,local.port=5020,remote.type=inet,remote.host=127.0.0.1,remote.port=5021
+	@echo "In another terminal: python3 host/inject.py"
 
 build: $(IMAGE_FILE_DATADIODE)
 
@@ -80,9 +84,6 @@ $(BUILD_DIR)/gpt.elf: $(addprefix $(BUILD_DIR)/, $(GPT_OBJS))
 	$(LD) $(LDFLAGS) $^ $(LIBS) -o $@
 
 $(BUILD_DIR)/ddiode.elf: $(addprefix $(BUILD_DIR)/, $(DataDIODE_OBJS))
-	$(LD) $(LDFLAGS) $^ $(LIBS) -o $@
-
-$(BUILD_DIR)/simulate.elf: $(addprefix $(BUILD_DIR)/, $(SIMULATE_OBJS))
 	$(LD) $(LDFLAGS) $^ $(LIBS) -o $@
 
 $(IMAGE_FILE_DATADIODE): $(addprefix $(BUILD_DIR)/, $(IMAGES_DATADIODE)) datadiode.system
