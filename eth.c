@@ -16,7 +16,7 @@
 #include <ethtype.h>
 #include <util.h>
 
-#include "virtio_net.h"
+#include <virtio_net.h>
 
 /* Channels to ddiode (unchanged ids). */
 #define OUTPUT_CH 1 /* eth_outer → ddiode: forwarded frame available */
