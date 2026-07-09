@@ -63,7 +63,7 @@ run: $(IMAGE_FILE)
 		-netdev dgram,id=o,local.type=inet,local.host=127.0.0.1,local.port=5010,remote.type=inet,remote.host=127.0.0.1,remote.port=5011 \
 		-device virtio-net-device,netdev=i,mac=52:54:00:00:00:02 \
 		-netdev dgram,id=i,local.type=inet,local.host=127.0.0.1,local.port=5020,remote.type=inet,remote.host=127.0.0.1,remote.port=5021
-	@echo "In another terminal: python3 host/inject.py"
+	@echo "In another terminal: python3 inject.py"
 
 build: $(IMAGE_FILE_DATADIODE)
 

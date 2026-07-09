@@ -6,7 +6,7 @@ A simple data diode application built on seL4 enables a unidirectional communica
 - `src` folder contains the implementation of the function declaration in header files.
 - `uppaal` folder contains the model file of data diode in timed automata, executable by the tool Uppaal and the instrcutions to model check this model.
 - `isabelle` folder contains an Isabelle/HOL model of the data diode with machine-checked proofs of the secrecy and noninterference properties, as a comparison with the uppaal model.
-- The remain files includes the C files for each protection domain implementation, the system description file `datadeiode.system` and the `Makefile` to build and run the system.
+- The remaining files include the C files for each protection domain implementation, the system description file `datadiode.system`, the `Makefile` to build and run the system, and `inject.py` — the host-side traffic driver that feeds frames into the outer NIC and checks the inner NIC over QEMU virtio-net.
 
 # Setup Development Enviroment
 ## Microkit SDK
@@ -111,8 +111,8 @@ The three protection domains — `eth_outer` (Low), `ddiode`, `eth_inner`
 (High) — are driven by **real network traffic** from two emulated
 QEMU virtio-net devices (data-diode#4); there is no in-guest traffic
 simulator. `eth_outer`/`eth_inner` each bind their own NIC through the
-self-contained `virtio_net.c` driver, and `host/inject.py` sends frames
-into the outer NIC and observes the inner NIC from the host:
+self-contained `src/virtio_net.c` driver, and `inject.py` (run on the
+host) sends frames into the outer NIC and observes the inner NIC:
 
 - foreign-destination frames injected on `eth_outer` are forwarded across
   the diode and emerge on `eth_inner`;
