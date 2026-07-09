@@ -31,7 +31,6 @@ MICROKIT_TOOL ?= $(MICROKIT_SDK)/bin/microkit
 UTIL_OBJS := util.o
 ETH_OBJS := $(UTIL_OBJS) eth.o ethtype.o virtio_net.o
 DataDIODE_OBJS := $(UTIL_OBJS) ddiode.o
-# GPT_OBJS := $(UTIL_OBJS) gpt.o
 
 
 BOARD_DIR := $(MICROKIT_SDK)/board/$(BOARD)/$(MICROKIT_CONFIG)
@@ -78,9 +77,6 @@ $(BUILD_DIR)/%.o: src/%.c Makefile
 	$(CC) -c $(CFLAGS) $< -o $@
 
 $(BUILD_DIR)/eth.elf: $(addprefix $(BUILD_DIR)/, $(ETH_OBJS))
-	$(LD) $(LDFLAGS) $^ $(LIBS) -o $@
-
-$(BUILD_DIR)/gpt.elf: $(addprefix $(BUILD_DIR)/, $(GPT_OBJS))
 	$(LD) $(LDFLAGS) $^ $(LIBS) -o $@
 
 $(BUILD_DIR)/ddiode.elf: $(addprefix $(BUILD_DIR)/, $(DataDIODE_OBJS))
